@@ -1,0 +1,3167 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Lembarmu — Studio Dokumen Minimalis</title>
+    <meta
+      name="description"
+      content="Studio dokumen minimalis untuk menggabungkan, memisah, mengonversi, mengompres, dan mengedit file PDF dengan mudah di HP maupun PC."
+    />
+    <meta property="og:title" content="Lembarmu — Studio Dokumen Minimalis" />
+    <meta
+      property="og:description"
+      content="Studio dokumen minimalis untuk menggabungkan, memisah, mengonversi, mengompres, dan mengedit file PDF dengan mudah di HP maupun PC."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              display: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+              sans: ['"DM Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+              mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+            },
+          },
+        },
+      };
+    </script>
+
+    <!-- Document Processing Libraries (Client-Side) -->
+    <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+
+    <style>
+      html {
+        font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      h1, h2, h3, .font-display {
+        font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+      }
+      .tabular-nums {
+        font-variant-numeric: tabular-nums;
+      }
+      .bg-paper-grid {
+        background-color: #f4f4f1;
+        background-image: radial-gradient(rgba(24, 24, 27, 0.1) 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+      .shadow-paper {
+        box-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.04),
+          0 8px 24px -4px rgba(0, 0, 0, 0.06);
+      }
+      .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+      .text-balance {
+        text-wrap: balance;
+      }
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(113, 113, 122, 0.25);
+        border-radius: 3px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(113, 113, 122, 0.4);
+      }
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+      .animate-spin {
+        animation: spin 1s linear infinite;
+      }
+    </style>
+  </head>
+  <body class="bg-[#F6F6F4] text-zinc-900 antialiased selection:bg-blue-600/15 selection:text-blue-700">
+    <div id="app"></div>
+
+    <script>
+      (function () {
+        'use strict';
+
+        // =========================================================================
+        // 1. WORKER BOOTSTRAP (Compatible with http/https and file://)
+        // =========================================================================
+        const PDFJS_WORKER_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+          // Pre-warm worker as Blob URL so even local file:// works without CORS error
+          fetch(PDFJS_WORKER_CDN)
+            .then((r) => (r.ok ? r.text() : null))
+            .then((code) => {
+              if (code) {
+                const blob = new Blob([code], { type: 'application/javascript' });
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+              }
+            })
+            .catch(() => {});
+        }
+
+        // =========================================================================
+        // 2. CATALOG & CONSTANTS
+        // =========================================================================
+        const TOOL_CATEGORIES = [
+          { id: 'beranda', label: 'Beranda' },
+          { id: 'organisasi', label: 'Organisasi' },
+          { id: 'konversi', label: 'Konversi' },
+          { id: 'edit', label: 'Edit & Kompres' },
+          { id: 'riwayat', label: 'Riwayat' },
+        ];
+
+        const TOOLS = [
+          {
+            id: 'merge',
+            category: 'organisasi',
+            name: 'Gabung PDF',
+            shortName: 'Gabung',
+            description: 'Satukan beberapa dokumen PDF menjadi satu file berurutan.',
+            accept: '.pdf,application/pdf',
+            multiple: true,
+          },
+          {
+            id: 'organize',
+            category: 'organisasi',
+            name: 'Pisah & Atur Halaman',
+            shortName: 'Pisah & Atur',
+            description: 'Ekstrak, pisah ke ZIP, putar, hapus, atau susun ulang halaman PDF.',
+            accept: '.pdf,application/pdf',
+            multiple: false,
+          },
+          {
+            id: 'images-to-pdf',
+            category: 'konversi',
+            name: 'Gambar ke PDF',
+            shortName: 'Gambar ke PDF',
+            description: 'Ubah kumpulan foto JPG, PNG, atau WebP menjadi satu PDF rapi.',
+            accept: 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp',
+            multiple: true,
+          },
+          {
+            id: 'doc-to-pdf',
+            category: 'konversi',
+            name: 'Word & Teks ke PDF',
+            shortName: 'Teks/Word ke PDF',
+            description: 'Konversi file DOCX, TXT, atau Markdown menjadi dokumen PDF.',
+            accept: '.docx,.txt,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown',
+            multiple: false,
+          },
+          {
+            id: 'pdf-to-images',
+            category: 'konversi',
+            name: 'PDF ke Gambar',
+            shortName: 'PDF ke Gambar',
+            description: 'Render setiap halaman PDF menjadi gambar PNG atau JPG resolusi tinggi.',
+            accept: '.pdf,application/pdf',
+            multiple: false,
+          },
+          {
+            id: 'pdf-to-text',
+            category: 'konversi',
+            name: 'PDF ke Teks & Word',
+            shortName: 'PDF ke Teks',
+            description: 'Ekstrak teks dari PDF untuk disalin atau disimpan sebagai TXT, MD, atau DOC.',
+            accept: '.pdf,application/pdf',
+            multiple: false,
+          },
+          {
+            id: 'edit-pdf',
+            category: 'edit',
+            name: 'Edit & Tanda Tangan',
+            shortName: 'Edit & TTD',
+            description: 'Tambahkan teks, tanda tangan digital, watermark, dan nomor halaman.',
+            accept: '.pdf,application/pdf',
+            multiple: false,
+          },
+          {
+            id: 'compress',
+            category: 'edit',
+            name: 'Kompres PDF',
+            shortName: 'Kompres',
+            description: 'Perkecil ukuran satu atau banyak file PDF sekaligus dengan preset maupun kontrol kustom.',
+            accept: '.pdf,application/pdf',
+            multiple: true,
+          },
+        ];
+
+        const DEFAULT_TOOL_BY_CATEGORY = {
+          beranda: 'home',
+          organisasi: 'merge',
+          konversi: 'images-to-pdf',
+          edit: 'edit-pdf',
+          riwayat: 'history',
+        };
+
+        // =========================================================================
+        // 3. UTILITIES
+        // =========================================================================
+        function escHtml(str) {
+          return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+
+        function createId() {
+          return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        }
+
+        function formatBytes(bytes) {
+          if (!bytes) return '0 B';
+          const k = 1024;
+          const sizes = ['B', 'KB', 'MB', 'GB'];
+          const i = Math.floor(Math.log(bytes) / Math.log(k));
+          const val = bytes / Math.pow(k, i);
+          return (val >= 10 || i === 0 ? val.toFixed(0) : val.toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatTime(ts) {
+          return new Intl.DateTimeFormat('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }).format(new Date(ts));
+        }
+
+        function stripExtension(name) {
+          const idx = name.lastIndexOf('.');
+          return idx > 0 ? name.slice(0, idx) : name;
+        }
+
+        function triggerDownload(blob, filename) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+
+        function hexToRgbNormalized(hex) {
+          const clean = hex.replace('#', '');
+          const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+          const num = parseInt(full, 16);
+          return {
+            r: ((num >> 16) & 255) / 255,
+            g: ((num >> 8) & 255) / 255,
+            b: (num & 255) / 255,
+          };
+        }
+
+        function getToolById(id) {
+          return TOOLS.find((t) => t.id === id) || TOOLS[0];
+        }
+
+        // =========================================================================
+        // 4. SVG ICONS & PAPER SCHEMATICS
+        // =========================================================================
+        function iconSvg(name, cls = 'w-4 h-4') {
+          const paths = {
+            upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+            arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+            arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+            arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+            arrowDown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+            plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+            trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+            download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+            filePlus: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/>',
+            shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+            home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+            files: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+            scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+            imagePlus: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+            fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+            pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+            minimize: '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>',
+            clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+            rotateCw: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+            checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+            x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+            copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+            check: '<polyline points="20 6 9 17 4 12"/>',
+            chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+            chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+            loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+            eraser: '<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
+            arrowLeftRight: '<polyline points="17 11 21 7 17 3"/><line x1="21" y1="7" x2="9" y2="7"/><polyline points="7 21 3 17 7 13"/><line x1="3" y1="17" x2="15" y2="17"/>',
+          };
+          return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${cls}" aria-hidden="true">${paths[name] || ''}</svg>`;
+        }
+
+        function toolIconName(id) {
+          const map = {
+            merge: 'files',
+            organize: 'scissors',
+            'images-to-pdf': 'imagePlus',
+            'doc-to-pdf': 'fileText',
+            'pdf-to-images': 'imagePlus',
+            'pdf-to-text': 'fileText',
+            'edit-pdf': 'pen',
+            compress: 'minimize',
+          };
+          return map[id] || 'files';
+        }
+
+        function schematicSvg(toolId) {
+          const map = {
+            merge: `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="6" y="8" width="22" height="28" rx="3" fill="#F4F4F5" stroke="#D4D4D8" stroke-width="1.2"/>
+              <line x1="11" y1="15" x2="23" y2="15" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <line x1="11" y1="20" x2="20" y2="20" stroke="#D4D4D8" stroke-width="1.2" stroke-linecap="round"/>
+              <rect x="24" y="6" width="24" height="30" rx="3" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+              <line x1="30" y1="14" x2="42" y2="14" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <line x1="30" y1="19" x2="40" y2="19" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <line x1="30" y1="24" x2="37" y2="24" stroke="#D4D4D8" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>`,
+            organize: `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="6" y="7" width="14" height="19" rx="2" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <rect x="24" y="7" width="14" height="19" rx="2" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.4"/>
+              <rect x="42" y="7" width="14" height="19" rx="2" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <path d="M16 34 H48" stroke="#D4D4D8" stroke-width="1.2" stroke-dasharray="3 2"/>
+              <circle cx="31" cy="16.5" r="2.5" fill="#2563EB"/>
+            </svg>`,
+            'images-to-pdf': `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="6" y="10" width="22" height="24" rx="3" fill="#F4F4F5" stroke="#D4D4D8" stroke-width="1.2"/>
+              <circle cx="13" cy="17" r="2.2" fill="#A1A1AA"/>
+              <path d="M9 30 L15 23 L19 27 L23 21 L26 30 Z" fill="#D4D4D8"/>
+              <path d="M31 22 H37" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="40" y="7" width="18" height="30" rx="2.5" fill="#FFFFFF" stroke="#18181B" stroke-width="1.3"/>
+              <rect x="43" y="12" width="12" height="10" rx="1" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+            </svg>`,
+            'doc-to-pdf': `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="8" y="8" width="20" height="28" rx="2.5" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <text x="13" y="25" font-size="10" font-weight="700" fill="#52525B" font-family="sans-serif">W</text>
+              <path d="M31 22 H37" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="40" y="8" width="18" height="28" rx="2.5" fill="#FFFFFF" stroke="#18181B" stroke-width="1.3"/>
+              <line x1="44" y1="15" x2="54" y2="15" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <line x1="44" y1="20" x2="54" y2="20" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <line x1="44" y1="25" x2="50" y2="25" stroke="#D4D4D8" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>`,
+            'pdf-to-images': `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="6" y="8" width="18" height="28" rx="2.5" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <line x1="10" y1="15" x2="20" y2="15" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <path d="M27 22 H33" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="36" y="9" width="22" height="26" rx="3" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+              <circle cx="43" cy="17" r="2.2" fill="#2563EB"/>
+              <path d="M39 31 L45 23 L49 27 L53 22 L56 31 Z" fill="#DBEAFE"/>
+            </svg>`,
+            'pdf-to-text': `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="8" y="7" width="22" height="30" rx="2.5" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <line x1="12" y1="14" x2="26" y2="14" stroke="#18181B" stroke-width="1.4" stroke-linecap="round"/>
+              <line x1="12" y1="19" x2="26" y2="19" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <line x1="12" y1="24" x2="22" y2="24" stroke="#A1A1AA" stroke-width="1.2" stroke-linecap="round"/>
+              <rect x="35" y="13" width="21" height="20" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+              <line x1="40" y1="20" x2="51" y2="20" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <line x1="40" y1="25" x2="48" y2="25" stroke="#93C5FD" stroke-width="1.3" stroke-linecap="round"/>
+            </svg>`,
+            'edit-pdf': `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="10" y="6" width="26" height="32" rx="3" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.2"/>
+              <line x1="15" y1="13" x2="31" y2="13" stroke="#D4D4D8" stroke-width="1.2" stroke-linecap="round"/>
+              <path d="M15 28 C19 21, 22 31, 26 24 C29 20, 32 28, 39 25" fill="none" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M41 21 L52 10 L55 13 L44 24 L39 25 Z" fill="#18181B"/>
+            </svg>`,
+            compress: `<svg viewBox="0 0 64 44" class="w-14 h-10 shrink-0" aria-hidden="true">
+              <rect x="8" y="8" width="22" height="28" rx="2.5" fill="#F4F4F5" stroke="#D4D4D8" stroke-width="1.2"/>
+              <path d="M33 22 H39" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="42" y="14" width="14" height="18" rx="2.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+              <line x1="46" y1="21" x2="52" y2="21" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+              <line x1="46" y1="25" x2="51" y2="25" stroke="#93C5FD" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>`,
+          };
+          return map[toolId] || '';
+        }
+
+        // =========================================================================
+        // 5. CLIENT-SIDE DOCUMENT & PDF ENGINE
+        // =========================================================================
+        async function getPdfPageCount(file) {
+          const bytes = await file.arrayBuffer();
+          const doc = await window.PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+          return doc.getPageCount();
+        }
+
+        async function loadPdfPages(file, scale = 0.42, onProgress) {
+          const data = new Uint8Array(await file.arrayBuffer());
+          const pdf = await window.pdfjsLib.getDocument({ data }).promise;
+          const pages = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            const ctx = canvas.getContext('2d');
+            await page.render({ canvasContext: ctx, viewport }).promise;
+            const orig = page.getViewport({ scale: 1 });
+            pages.push({
+              id: createId(),
+              originalIndex: i - 1,
+              pageNumber: i,
+              rotation: 0,
+              selected: true,
+              thumbnailUrl: canvas.toDataURL('image/jpeg', 0.82),
+              width: orig.width,
+              height: orig.height,
+            });
+            if (onProgress) onProgress(i, pdf.numPages);
+          }
+          await pdf.cleanup();
+          return pages;
+        }
+
+        async function renderPdfPageToDataUrl(file, pageIndex, scale = 1.5) {
+          const data = new Uint8Array(await file.arrayBuffer());
+          const pdf = await window.pdfjsLib.getDocument({ data }).promise;
+          const page = await pdf.getPage(pageIndex + 1);
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          const orig = page.getViewport({ scale: 1 });
+          const dataUrl = canvas.toDataURL('image/png');
+          await pdf.cleanup();
+          return { dataUrl, width: orig.width, height: orig.height };
+        }
+
+        async function mergePdfs(files, onProgress) {
+          const { PDFDocument } = window.PDFLib;
+          const merged = await PDFDocument.create();
+          for (let i = 0; i < files.length; i++) {
+            const bytes = await files[i].arrayBuffer();
+            const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+            const copied = await merged.copyPages(src, src.getPageIndices());
+            copied.forEach((p) => merged.addPage(p));
+            if (onProgress) onProgress(i + 1, files.length);
+          }
+          const out = await merged.save();
+          return new Blob([out], { type: 'application/pdf' });
+        }
+
+        async function exportOrganizedPdf(file, pages, onlySelected) {
+          const { PDFDocument, degrees } = window.PDFLib;
+          const target = onlySelected ? pages.filter((p) => p.selected) : pages;
+          if (!target.length) throw new Error('Pilih minimal satu halaman untuk diekspor.');
+          const bytes = await file.arrayBuffer();
+          const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+          const out = await PDFDocument.create();
+          for (const item of target) {
+            const [copied] = await out.copyPages(src, [item.originalIndex]);
+            if (item.rotation !== 0) {
+              const cur = copied.getRotation().angle;
+              copied.setRotation(degrees((cur + item.rotation) % 360));
+            }
+            out.addPage(copied);
+          }
+          const outBytes = await out.save();
+          return new Blob([outBytes], { type: 'application/pdf' });
+        }
+
+        async function splitPdfToZip(file, pages, mode) {
+          const { PDFDocument, degrees } = window.PDFLib;
+          const target = mode === 'selected' ? pages.filter((p) => p.selected) : pages;
+          if (!target.length) throw new Error('Pilih minimal satu halaman untuk dipisahkan.');
+          const bytes = await file.arrayBuffer();
+          const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+          const zip = new window.JSZip();
+          const base = stripExtension(file.name);
+          for (const item of target) {
+            const single = await PDFDocument.create();
+            const [copied] = await single.copyPages(src, [item.originalIndex]);
+            if (item.rotation !== 0) {
+              const cur = copied.getRotation().angle;
+              copied.setRotation(degrees((cur + item.rotation) % 360));
+            }
+            single.addPage(copied);
+            const pdfBytes = await single.save();
+            zip.file(`${base}_hal_${String(item.pageNumber).padStart(2, '0')}.pdf`, pdfBytes);
+          }
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          return { blob: zipBlob, count: target.length };
+        }
+
+        async function loadImageForPdf(file) {
+          const lower = file.name.toLowerCase();
+          const isPng = file.type === 'image/png' || lower.endsWith('.png');
+          const isJpg = file.type === 'image/jpeg' || lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+          const url = URL.createObjectURL(file);
+          try {
+            const img = await new Promise((resolve, reject) => {
+              const el = new Image();
+              el.onload = () => resolve(el);
+              el.onerror = () => reject(new Error('Gagal memuat gambar ' + file.name));
+              el.src = url;
+            });
+            if (isPng || isJpg) {
+              return {
+                bytes: await file.arrayBuffer(),
+                format: isPng ? 'png' : 'jpg',
+                width: img.naturalWidth,
+                height: img.naturalHeight,
+              };
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+            return {
+              bytes: await blob.arrayBuffer(),
+              format: 'jpg',
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+            };
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+
+        async function imagesToPdf(files, options) {
+          const { PDFDocument } = window.PDFLib;
+          const doc = await PDFDocument.create();
+          const margin = { none: 0, small: 20, normal: 42 }[options.margin];
+          for (const f of files) {
+            const imgData = await loadImageForPdf(f);
+            const embedded =
+              imgData.format === 'png'
+                ? await doc.embedPng(imgData.bytes)
+                : await doc.embedJpg(imgData.bytes);
+            let pageW, pageH;
+            if (options.pageSize === 'fit') {
+              pageW = imgData.width + margin * 2;
+              pageH = imgData.height + margin * 2;
+            } else {
+              const baseW = options.pageSize === 'a4' ? 595.28 : 612;
+              const baseH = options.pageSize === 'a4' ? 841.89 : 792;
+              const isLand =
+                options.orientation === 'landscape' ||
+                (options.orientation === 'auto' && imgData.width > imgData.height);
+              pageW = isLand ? baseH : baseW;
+              pageH = isLand ? baseW : baseH;
+            }
+            const page = doc.addPage([pageW, pageH]);
+            const availW = Math.max(10, pageW - margin * 2);
+            const availH = Math.max(10, pageH - margin * 2);
+            const scale = Math.min(availW / imgData.width, availH / imgData.height);
+            const drawW = imgData.width * scale;
+            const drawH = imgData.height * scale;
+            page.drawImage(embedded, {
+              x: (pageW - drawW) / 2,
+              y: (pageH - drawH) / 2,
+              width: drawW,
+              height: drawH,
+            });
+          }
+          const out = await doc.save();
+          return new Blob([out], { type: 'application/pdf' });
+        }
+
+        async function parseDocumentToText(file) {
+          if (file.name.toLowerCase().endsWith('.docx')) {
+            const buffer = await file.arrayBuffer();
+            const res = await window.mammoth.extractRawText({ arrayBuffer: buffer });
+            return res.value || '';
+          }
+          return await file.text();
+        }
+
+        async function textToPdf(text, options) {
+          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+          const doc = await PDFDocument.create();
+          const font = await doc.embedFont(StandardFonts.Helvetica);
+          const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+          const pageW = options.pageSize === 'a4' ? 595.28 : 612;
+          const pageH = options.pageSize === 'a4' ? 841.89 : 792;
+          const marginX = 54;
+          const marginY = 58;
+          const maxW = pageW - marginX * 2;
+          const lineH = options.fontSize * 1.5;
+
+          const sanitize = (s) =>
+            s
+              .replace(/[\u2018\u2019]/g, "'")
+              .replace(/[\u201C\u201D]/g, '"')
+              .replace(/[\u2013\u2014]/g, '-')
+              .replace(/\u2022/g, '*')
+              .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, ' ');
+
+          const paragraphs = sanitize(text).split(/\r?\n/);
+          let page = doc.addPage([pageW, pageH]);
+          let cursorY = pageH - marginY;
+
+          if (options.title && options.title.trim()) {
+            page.drawText(sanitize(options.title.trim()), {
+              x: marginX,
+              y: cursorY,
+              size: options.fontSize + 5,
+              font: bold,
+              color: rgb(0.09, 0.09, 0.11),
+            });
+            cursorY -= (options.fontSize + 5) * 1.8;
+          }
+
+          for (const para of paragraphs) {
+            if (!para.trim()) {
+              cursorY -= lineH * 0.7;
+              if (cursorY < marginY) {
+                page = doc.addPage([pageW, pageH]);
+                cursorY = pageH - marginY;
+              }
+              continue;
+            }
+            const words = para.split(/\s+/);
+            let line = '';
+            for (const word of words) {
+              const test = line ? line + ' ' + word : word;
+              if (font.widthOfTextAtSize(test, options.fontSize) > maxW && line) {
+                if (cursorY < marginY) {
+                  page = doc.addPage([pageW, pageH]);
+                  cursorY = pageH - marginY;
+                }
+                page.drawText(line, {
+                  x: marginX,
+                  y: cursorY,
+                  size: options.fontSize,
+                  font,
+                  color: rgb(0.15, 0.15, 0.18),
+                });
+                cursorY -= lineH;
+                line = word;
+              } else {
+                line = test;
+              }
+            }
+            if (line) {
+              if (cursorY < marginY) {
+                page = doc.addPage([pageW, pageH]);
+                cursorY = pageH - marginY;
+              }
+              page.drawText(line, {
+                x: marginX,
+                y: cursorY,
+                size: options.fontSize,
+                font,
+                color: rgb(0.15, 0.15, 0.18),
+              });
+              cursorY -= lineH;
+            }
+          }
+          const out = await doc.save();
+          return new Blob([out], { type: 'application/pdf' });
+        }
+
+        async function pdfToImages(file, options, onProgress) {
+          const data = new Uint8Array(await file.arrayBuffer());
+          const pdf = await window.pdfjsLib.getDocument({ data }).promise;
+          const indices =
+            options.pageIndices && options.pageIndices.length
+              ? options.pageIndices
+              : Array.from({ length: pdf.numPages }, (_, i) => i);
+          const ext = options.format === 'png' ? 'png' : 'jpg';
+          const mime = options.format === 'png' ? 'image/png' : 'image/jpeg';
+          const base = stripExtension(file.name);
+
+          if (indices.length === 1) {
+            const page = await pdf.getPage(indices[0] + 1);
+            const vp = page.getViewport({ scale: options.scale });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(vp.width));
+            canvas.height = Math.max(1, Math.floor(vp.height));
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+            const blob = await new Promise((res) => canvas.toBlob(res, mime, 0.92));
+            await pdf.cleanup();
+            if (onProgress) onProgress(1, 1);
+            return { blob, isZip: false, count: 1 };
+          }
+
+          const zip = new window.JSZip();
+          for (let i = 0; i < indices.length; i++) {
+            const page = await pdf.getPage(indices[i] + 1);
+            const vp = page.getViewport({ scale: options.scale });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(vp.width));
+            canvas.height = Math.max(1, Math.floor(vp.height));
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+            const blob = await new Promise((res) => canvas.toBlob(res, mime, 0.92));
+            zip.file(`${base}_hal_${String(indices[i] + 1).padStart(2, '0')}.${ext}`, blob);
+            if (onProgress) onProgress(i + 1, indices.length);
+          }
+          await pdf.cleanup();
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          return { blob: zipBlob, isZip: true, count: indices.length };
+        }
+
+        async function extractPdfText(file, onProgress) {
+          const data = new Uint8Array(await file.arrayBuffer());
+          const pdf = await window.pdfjsLib.getDocument({ data }).promise;
+          const pages = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            let lastY = null;
+            let txt = '';
+            for (const item of content.items) {
+              if ('str' in item) {
+                const curY = item.transform ? item.transform[5] : null;
+                if (lastY !== null && curY !== null && Math.abs(curY - lastY) > 6) {
+                  txt += '\n';
+                } else if (txt.length > 0 && !txt.endsWith(' ') && !txt.endsWith('\n')) {
+                  txt += ' ';
+                }
+                txt += item.str;
+                lastY = curY;
+              }
+            }
+            pages.push({ pageNumber: i, text: txt.trim() });
+            if (onProgress) onProgress(i, pdf.numPages);
+          }
+          await pdf.cleanup();
+          return pages
+            .map((p) => (pages.length > 1 ? `--- Halaman ${p.pageNumber} ---\n${p.text}` : p.text))
+            .join('\n\n');
+        }
+
+        async function saveEditedPdf(file, textAnnotations, signatures, watermark, pageNumbers) {
+          const { PDFDocument, StandardFonts, degrees, rgb } = window.PDFLib;
+          const bytes = await file.arrayBuffer();
+          const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+          const font = await doc.embedFont(StandardFonts.Helvetica);
+          const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+          const pages = doc.getPages();
+          const sigCache = new Map();
+
+          for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+            const page = pages[pIdx];
+            const { width, height } = page.getSize();
+
+            if (watermark.enabled && watermark.text.trim()) {
+              const c = hexToRgbNormalized(watermark.color);
+              const tw = bold.widthOfTextAtSize(watermark.text, watermark.fontSize);
+              page.drawText(watermark.text, {
+                x: Math.max(20, (width - tw * Math.cos((watermark.angle * Math.PI) / 180)) / 2),
+                y: height / 2,
+                size: watermark.fontSize,
+                font: bold,
+                color: rgb(c.r, c.g, c.b),
+                opacity: watermark.opacity,
+                rotate: degrees(watermark.angle),
+              });
+            }
+
+            for (const item of textAnnotations.filter((t) => t.pageIndex === pIdx)) {
+              if (!item.text.trim()) continue;
+              const c = hexToRgbNormalized(item.color);
+              const x = item.xRatio * width;
+              const y = height - item.yRatio * height - item.fontSize * 0.85;
+              page.drawText(item.text, {
+                x: Math.max(8, Math.min(width - 20, x)),
+                y: Math.max(8, Math.min(height - 12, y)),
+                size: item.fontSize,
+                font: bold,
+                color: rgb(c.r, c.g, c.b),
+              });
+            }
+
+            for (const sig of signatures.filter((s) => s.pageIndex === pIdx)) {
+              let embedded = sigCache.get(sig.dataUrl);
+              if (!embedded) {
+                const res = await fetch(sig.dataUrl);
+                embedded = await doc.embedPng(await res.arrayBuffer());
+                sigCache.set(sig.dataUrl, embedded);
+              }
+              const drawW = sig.widthRatio * width;
+              const drawH = drawW * sig.aspectRatio;
+              const x = sig.xRatio * width;
+              const y = height - sig.yRatio * height - drawH;
+              page.drawImage(embedded, {
+                x: Math.max(4, Math.min(width - drawW - 4, x)),
+                y: Math.max(4, Math.min(height - drawH - 4, y)),
+                width: drawW,
+                height: drawH,
+              });
+            }
+
+            if (pageNumbers.enabled) {
+              const label = String(pIdx + pageNumbers.startFrom);
+              const size = 10;
+              const lw = font.widthOfTextAtSize(label, size);
+              let x = (width - lw) / 2;
+              let y = 24;
+              if (pageNumbers.position === 'bottom-right') {
+                x = width - lw - 32;
+                y = 24;
+              } else if (pageNumbers.position === 'top-right') {
+                x = width - lw - 32;
+                y = height - 30;
+              }
+              page.drawText(label, { x, y, size, font, color: rgb(0.35, 0.35, 0.4) });
+            }
+          }
+
+          const out = await doc.save();
+          return new Blob([out], { type: 'application/pdf' });
+        }
+
+        async function compressPdf(file, level, onProgress, customOpts) {
+          const { PDFDocument } = window.PDFLib;
+          if (level === 'light') {
+            const doc = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
+            doc.setTitle('');
+            doc.setAuthor('');
+            doc.setSubject('');
+            doc.setKeywords([]);
+            doc.setProducer('Lembarmu');
+            doc.setCreator('Lembarmu');
+            const out = await doc.save({ useObjectStreams: true });
+            if (onProgress) onProgress(1, 1);
+            return new Blob([out], { type: 'application/pdf' });
+          }
+
+          const scale = level === 'custom' && customOpts ? customOpts.scale : level === 'balanced' ? 1.35 : 0.95;
+          const quality = level === 'custom' && customOpts ? customOpts.quality : level === 'balanced' ? 0.72 : 0.48;
+
+          const data = new Uint8Array(await file.arrayBuffer());
+          const srcPdf = await window.pdfjsLib.getDocument({ data }).promise;
+          const outDoc = await PDFDocument.create();
+
+          for (let i = 1; i <= srcPdf.numPages; i++) {
+            const page = await srcPdf.getPage(i);
+            const origVp = page.getViewport({ scale: 1 });
+            const renderVp = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(renderVp.width));
+            canvas.height = Math.max(1, Math.floor(renderVp.height));
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport: renderVp }).promise;
+            const jpgBlob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
+            const jpgImg = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
+            const outPage = outDoc.addPage([origVp.width, origVp.height]);
+            outPage.drawImage(jpgImg, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+            if (onProgress) onProgress(i, srcPdf.numPages);
+          }
+
+          await srcPdf.cleanup();
+          const outBytes = await outDoc.save({ useObjectStreams: true });
+          return new Blob([outBytes], { type: 'application/pdf' });
+        }
+
+        async function createSamplePdfFile() {
+          const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+          const doc = await PDFDocument.create();
+          const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+          const regular = await doc.embedFont(StandardFonts.Helvetica);
+
+          const pagesContent = [
+            {
+              kicker: 'DOKUMEN CONTOH · HALAMAN 01',
+              title: 'Ringkasan Proposal Proyek Digital',
+              body: [
+                'Dokumen ini dibuat otomatis oleh Lembarmu agar Anda dapat langsung menguji',
+                'fitur kompresi, penggabungan, pemisahan halaman, anotasi teks, tanda',
+                'tangan digital, dan konversi format tanpa perlu mencari file lain.',
+                '',
+                'Semua proses berjalan lokal di peramban Anda (client-side) sehingga',
+                'dokumen pribadi tidak pernah diunggah ke server eksternal.',
+              ],
+            },
+            {
+              kicker: 'DOKUMEN CONTOH · HALAMAN 02',
+              title: 'Jadwal & Target Implementasi',
+              body: [
+                'Minggu 1: Pengumpulan kebutuhan dan penyusunan struktur dokumen.',
+                'Minggu 2: Revisi draf kontrak serta penandatanganan digital.',
+                'Minggu 3: Ekspor arsip final dalam format PDF terkompresi dan gambar PNG.',
+                '',
+                'Gunakan menu Pisah & Atur Halaman untuk memutar, menyusun ulang,',
+                'atau mengekstrak halaman tertentu saja.',
+              ],
+            },
+            {
+              kicker: 'DOKUMEN CONTOH · HALAMAN 03',
+              title: 'Lembar Persetujuan & Tanda Tangan',
+              body: [
+                'Gunakan menu Edit & Tanda Tangan untuk menambahkan nama, catatan teks,',
+                'cap watermark, serta tanda tangan gambar langsung pada area di bawah ini.',
+                '',
+                'Disetujui oleh: ___________________________',
+                'Tanggal: 13 Maret 2026',
+              ],
+            },
+          ];
+
+          pagesContent.forEach((sec) => {
+            const page = doc.addPage([595.28, 841.89]);
+            page.drawRectangle({ x: 48, y: 740, width: 499, height: 1, color: rgb(0.85, 0.85, 0.88) });
+            page.drawText(sec.kicker, { x: 48, y: 760, size: 10, font: bold, color: rgb(0.15, 0.39, 0.92) });
+            page.drawText(sec.title, { x: 48, y: 695, size: 22, font: bold, color: rgb(0.09, 0.09, 0.11) });
+            let y = 650;
+            sec.body.forEach((line) => {
+              if (line) {
+                page.drawText(line, { x: 48, y, size: 12, font: regular, color: rgb(0.25, 0.25, 0.3) });
+              }
+              y -= 22;
+            });
+          });
+
+          const bytes = await doc.save();
+          return new File([bytes], 'Proposal_Contoh_Lembar.pdf', { type: 'application/pdf' });
+        }
+
+        // =========================================================================
+        // 6. APPLICATION STATE
+        // =========================================================================
+        const state = {
+          activeToolId: 'home',
+          history: [],
+          actionPickerFiles: null,
+          isWindowDragging: false,
+          errorMsg: null,
+          busyMsg: null,
+          result: null,
+
+          // Merge state
+          mergeItems: [],
+          mergeOutputName: 'Dokumen_Gabungan',
+
+          // Organize state
+          orgFile: null,
+          orgPages: [],
+          orgMode: 'single-pdf',
+
+          // Images -> PDF state
+          imgItems: [],
+          imgOptions: { pageSize: 'a4', margin: 'small', orientation: 'auto' },
+
+          // Doc/Text -> PDF state
+          docLoaded: false,
+          docTitle: '',
+          docContent: '',
+          docFilename: 'Dokumen_Teks',
+          docFontSize: 11,
+          docPageSize: 'a4',
+
+          // PDF -> Images state
+          p2iFile: null,
+          p2iPages: [],
+          p2iFormat: 'png',
+          p2iScale: 2,
+
+          // PDF -> Text state
+          p2tFile: null,
+          p2tText: '',
+          p2tFormat: 'txt',
+          p2tCopied: false,
+
+          // Edit PDF state
+          editFile: null,
+          editPageCount: 0,
+          editCurrentPage: 0,
+          editPreview: null,
+          editTab: 'text',
+          editTexts: [],
+          editDraftText: 'Disetujui',
+          editDraftSize: 14,
+          editDraftColor: '#18181B',
+          editPlacingText: false,
+          editSigs: [],
+          editSigInk: '#18181B',
+          editPendingSigUrl: null,
+          editWatermark: { enabled: false, text: 'RAHASIA', opacity: 0.2, fontSize: 44, color: '#2563EB', angle: -45 },
+          editNumbers: { enabled: false, position: 'bottom-center', startFrom: 1 },
+
+          // Compress PDF state
+          compItems: [],
+          compLevel: 'balanced',
+          compCustomQuality: 65,
+          compCustomScale: 1.2,
+        };
+
+        function getActiveCategory() {
+          if (state.activeToolId === 'home') return 'beranda';
+          if (state.activeToolId === 'history') return 'riwayat';
+          return getToolById(state.activeToolId).category;
+        }
+
+        function getLatestPdfResult() {
+          return state.history.find((h) => h.isPdf) || null;
+        }
+
+        function addResult(res) {
+          state.result = res;
+          state.history.unshift(res);
+        }
+
+        function switchTool(toolId) {
+          state.activeToolId = toolId;
+          state.errorMsg = null;
+          state.busyMsg = null;
+          state.result = null;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function switchCategory(cat) {
+          if (cat === 'beranda') return switchTool('home');
+          if (cat === 'riwayat') return switchTool('history');
+          const curTool = state.activeToolId !== 'home' && state.activeToolId !== 'history' ? getToolById(state.activeToolId) : null;
+          if (!curTool || curTool.category !== cat) {
+            switchTool(DEFAULT_TOOL_BY_CATEGORY[cat]);
+          }
+        }
+
+        async function loadFilesIntoTool(toolId, files) {
+          state.activeToolId = toolId;
+          state.errorMsg = null;
+          state.result = null;
+          state.actionPickerFiles = null;
+
+          if (toolId === 'merge') {
+            const pdfs = files.filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdfs.length) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            for (const f of pdfs) {
+              try {
+                const count = await getPdfPageCount(f);
+                if (state.mergeItems.length === 0) state.mergeOutputName = stripExtension(f.name) + '_gabungan';
+                state.mergeItems.push({ id: createId(), file: f, name: f.name, size: f.size, pageCount: count });
+              } catch {
+                state.errorMsg = `File "${f.name}" tidak dapat dibaca.`;
+              }
+            }
+            render();
+          } else if (toolId === 'organize') {
+            const pdf = files.find((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdf) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            state.orgFile = pdf;
+            state.orgPages = [];
+            state.busyMsg = 'Memuat pratinjau halaman...';
+            render();
+            try {
+              state.orgPages = await loadPdfPages(pdf, 0.42, (c, t) => {
+                state.busyMsg = `Merender pratinjau ${c} dari ${t}...`;
+                const el = document.getElementById('busy-text');
+                if (el) el.textContent = state.busyMsg;
+              });
+            } catch {
+              state.errorMsg = 'Gagal membaca PDF.';
+              state.orgFile = null;
+            }
+            state.busyMsg = null;
+            render();
+          } else if (toolId === 'images-to-pdf') {
+            const imgs = files.filter((f) => f.type.startsWith('image/'));
+            if (!imgs.length) {
+              state.errorMsg = 'Pilih file gambar JPG, PNG, atau WebP.';
+              return render();
+            }
+            imgs.forEach((f) => state.imgItems.push({ id: createId(), file: f, previewUrl: URL.createObjectURL(f) }));
+            render();
+          } else if (toolId === 'doc-to-pdf') {
+            const f = files[0];
+            if (!f) return;
+            try {
+              state.docContent = await parseDocumentToText(f);
+              state.docFilename = stripExtension(f.name);
+              state.docTitle = stripExtension(f.name);
+              state.docLoaded = true;
+            } catch {
+              state.errorMsg = 'Gagal membaca dokumen DOCX, TXT, atau MD.';
+            }
+            render();
+          } else if (toolId === 'pdf-to-images') {
+            const pdf = files.find((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdf) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            state.p2iFile = pdf;
+            state.p2iPages = [];
+            state.busyMsg = 'Memuat halaman PDF...';
+            render();
+            try {
+              state.p2iPages = await loadPdfPages(pdf, 0.4, (c, t) => {
+                state.busyMsg = `Memuat pratinjau ${c}/${t}...`;
+                const el = document.getElementById('busy-text');
+                if (el) el.textContent = state.busyMsg;
+              });
+            } catch {
+              state.errorMsg = 'Gagal memproses PDF.';
+              state.p2iFile = null;
+            }
+            state.busyMsg = null;
+            render();
+          } else if (toolId === 'pdf-to-text') {
+            const pdf = files.find((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdf) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            state.p2tFile = pdf;
+            state.p2tText = '';
+            state.busyMsg = 'Membaca teks PDF...';
+            render();
+            try {
+              state.p2tText = await extractPdfText(pdf, (c, t) => {
+                state.busyMsg = `Membaca teks halaman ${c}/${t}...`;
+                const el = document.getElementById('busy-text');
+                if (el) el.textContent = state.busyMsg;
+              });
+            } catch {
+              state.errorMsg = 'Gagal mengekstrak teks PDF.';
+              state.p2tFile = null;
+            }
+            state.busyMsg = null;
+            render();
+          } else if (toolId === 'edit-pdf') {
+            const pdf = files.find((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdf) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            try {
+              state.editPageCount = await getPdfPageCount(pdf);
+              state.editFile = pdf;
+              state.editCurrentPage = 0;
+              state.editTexts = [];
+              state.editSigs = [];
+              state.editPreview = null;
+              render();
+              await refreshEditPagePreview();
+            } catch {
+              state.errorMsg = 'Gagal membuka file PDF.';
+              render();
+            }
+          } else if (toolId === 'compress') {
+            const pdfs = files.filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+            if (!pdfs.length) {
+              state.errorMsg = 'Pilih file berformat PDF.';
+              return render();
+            }
+            for (const f of pdfs) {
+              try {
+                const count = await getPdfPageCount(f);
+                state.compItems.push({ id: createId(), file: f, name: f.name, size: f.size, pageCount: count });
+              } catch {
+                state.errorMsg = `File "${f.name}" tidak dapat dibaca.`;
+              }
+            }
+            render();
+          }
+        }
+
+        async function refreshEditPagePreview() {
+          if (!state.editFile) return;
+          state.editPreview = null;
+          render();
+          try {
+            state.editPreview = await renderPdfPageToDataUrl(state.editFile, state.editCurrentPage, 1.5);
+          } catch {
+            state.errorMsg = 'Gagal merender halaman PDF.';
+          }
+          render();
+        }
+
+        // =========================================================================
+        // 7. HTML TEMPLATES
+        // =========================================================================
+        function renderTopBar() {
+          const activeCat = getActiveCategory();
+          const hCount = state.history.length;
+          return `
+            <header class="sticky top-0 z-30 h-[54px] lg:h-[60px] bg-white/90 backdrop-blur-md border-b border-zinc-200/90">
+              <div class="max-w-[1440px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+                <button type="button" data-action="cat" data-cat="beranda" class="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0">
+                  <svg viewBox="0 0 24 24" class="w-5 h-5 shrink-0" aria-hidden="true">
+                    <path d="M5 3.5A1.5 1.5 0 0 1 6.5 2H14l5 5v13.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20.5v-17Z" fill="#18181B"/>
+                    <path d="M14 2v4a1 1 0 0 0 1 1h4l-5-5Z" fill="#60A5FA"/>
+                  </svg>
+                  <span>Lembarmu</span>
+                </button>
+
+                <nav class="hidden md:flex items-center gap-6 lg:gap-7 h-full" aria-label="Kategori alat">
+                  ${TOOL_CATEGORIES.map((cat) => {
+                    const isActive = activeCat === cat.id;
+                    const label = cat.id === 'riwayat' && hCount > 0 ? `${cat.label} (${hCount})` : cat.label;
+                    return `
+                      <button type="button" data-action="cat" data-cat="${cat.id}" class="relative h-full flex items-center text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${isActive ? 'text-zinc-900' : 'text-zinc-500 hover:text-zinc-900'}">
+                        ${label}
+                        ${isActive ? '<span aria-hidden="true" class="absolute bottom-0 left-0 right-0 h-[2px] bg-blue-600"></span>' : ''}
+                      </button>
+                    `;
+                  }).join('')}
+                </nav>
+
+                <div class="flex items-center shrink-0">
+                  <button type="button" id="btn-global-upload" class="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 text-xs sm:text-sm font-medium text-white bg-zinc-900 rounded-xl hover:bg-zinc-800 active:scale-[0.98] transition-all whitespace-nowrap shrink-0">
+                    ${iconSvg('upload', 'w-3.5 h-3.5 shrink-0')}
+                    <span>Unggah File</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+          `;
+        }
+
+        function renderMobileNav() {
+          const activeCat = getActiveCategory();
+          const hCount = state.history.length;
+          const tabs = [
+            { id: 'beranda', label: 'Beranda', icon: 'home' },
+            { id: 'organisasi', label: 'Organisasi', icon: 'files' },
+            { id: 'konversi', label: 'Konversi', icon: 'arrowLeftRight' },
+            { id: 'edit', label: 'Edit', icon: 'pen' },
+            { id: 'riwayat', label: hCount > 0 ? `Riwayat (${hCount})` : 'Riwayat', icon: 'clock' },
+          ];
+          return `
+            <nav aria-label="Navigasi bawah seluler" class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-zinc-200 pb-safe">
+              <div class="grid grid-cols-5 items-center h-14">
+                ${tabs.map((t) => {
+                  const isActive = activeCat === t.id;
+                  return `
+                    <button type="button" data-action="cat" data-cat="${t.id}" class="min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${isActive ? 'text-blue-600' : 'text-zinc-500 hover:text-zinc-900'}">
+                      ${iconSvg(t.icon, 'w-4 h-4')}
+                      <span class="text-[10px] font-medium tracking-tight truncate max-w-[68px]">${t.label}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </nav>
+          `;
+        }
+
+        function renderSidebar() {
+          const groups = ['organisasi', 'konversi', 'edit'];
+          const hCount = state.history.length;
+          return `
+            <aside class="hidden lg:flex flex-col w-64 shrink-0 border-r border-zinc-200/90 bg-white min-h-[calc(100vh-60px)] p-4 justify-between">
+              <div class="space-y-6">
+                <button type="button" data-action="tool" data-tool="home" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 hover:bg-zinc-100 text-xs font-medium text-zinc-700 transition-colors">
+                  ${iconSvg('arrowLeft', 'w-3.5 h-3.5 text-zinc-500')}
+                  <span>Semua Alat</span>
+                </button>
+                ${groups.map((catId) => {
+                  const cat = TOOL_CATEGORIES.find((c) => c.id === catId);
+                  const items = TOOLS.filter((t) => t.category === catId);
+                  return `
+                    <div>
+                      <div class="px-3 mb-2 text-[11px] font-medium text-zinc-400 tracking-wide">${cat.label}</div>
+                      <div class="space-y-1">
+                        ${items.map((tool) => {
+                          const isActive = state.activeToolId === tool.id;
+                          return `
+                            <button type="button" data-action="tool" data-tool="${tool.id}" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left transition-colors ${isActive ? 'bg-zinc-900 text-white font-medium shadow-sm' : 'text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-900'}">
+                              ${iconSvg(toolIconName(tool.id), `w-4 h-4 shrink-0 ${isActive ? 'text-blue-400' : 'text-zinc-400'}`)}
+                              <span class="truncate">${tool.name}</span>
+                            </button>
+                          `;
+                        }).join('')}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+                <div class="pt-4 border-t border-zinc-200/80">
+                  <button type="button" data-action="tool" data-tool="history" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm text-left transition-colors ${state.activeToolId === 'history' ? 'bg-zinc-900 text-white font-medium shadow-sm' : 'text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-900'}">
+                    <span class="flex items-center gap-3 min-w-0">
+                      ${iconSvg('clock', `w-4 h-4 shrink-0 ${state.activeToolId === 'history' ? 'text-blue-400' : 'text-zinc-400'}`)}
+                      <span class="truncate">Riwayat Sesi</span>
+                    </span>
+                    ${hCount > 0 ? `<span class="font-mono text-xs tabular-nums ${state.activeToolId === 'history' ? 'text-zinc-300' : 'text-zinc-500'}">${hCount}</span>` : ''}
+                  </button>
+                </div>
+              </div>
+              <div class="pt-4 border-t border-zinc-100 px-3">
+                <p class="text-xs text-zinc-400 leading-relaxed">Diproses lokal di peramban Anda untuk privasi dokumen penuh.</p>
+              </div>
+            </aside>
+          `;
+        }
+
+        function renderHome() {
+          const latest = getLatestPdfResult();
+          const sections = [
+            { category: 'organisasi', title: 'Organisasi Dokumen', subtitle: 'Gabungkan banyak file atau susun ulang halaman satu per satu.' },
+            { category: 'konversi', title: 'Konversi Lintas Format', subtitle: 'Ubah gambar, Word, dan teks ke PDF atau sebaliknya dengan cepat.' },
+            { category: 'edit', title: 'Edit, Tanda Tangan & Optimasi', subtitle: 'Tambahkan catatan, tanda tangan digital, cap watermark, dan perkecil ukuran.' },
+          ];
+          return `
+            <div class="space-y-10 lg:space-y-12">
+              <section id="home-drop-zone" class="relative rounded-3xl border border-zinc-200/90 shadow-paper overflow-hidden bg-paper-grid transition-all">
+                <div class="px-6 py-9 sm:px-10 sm:py-12 lg:px-12 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                  <div class="lg:col-span-7 space-y-4">
+                    <h1 class="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-zinc-900 leading-[1.12] text-balance">
+                      Studio dokumen yang aman, cepat, dan rapi.
+                    </h1>
+                    <p class="text-sm sm:text-base text-zinc-600 max-w-xl leading-relaxed">
+                      Gabungkan, pisahkan, konversi, tanda tangani, dan kompres file PDF maupun Word tanpa iklan yang mengganggu—nyaman dipakai di HP maupun desktop.
+                    </p>
+                    <div class="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <button type="button" id="btn-home-pick" class="min-h-[48px] px-6 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-sm font-medium inline-flex items-center justify-center gap-2.5 transition-all whitespace-nowrap">
+                        ${iconSvg('upload', 'w-4 h-4 shrink-0')}
+                        <span>Pilih File Apa Saja</span>
+                      </button>
+                      <button type="button" id="btn-home-sample" class="min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-800 text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
+                        ${iconSvg('filePlus', 'w-4 h-4 text-blue-600 shrink-0')}
+                        <span>Coba dengan PDF Contoh</span>
+                      </button>
+                    </div>
+                    <div class="pt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-500">
+                      <span class="inline-flex items-center gap-1.5 text-zinc-700 font-medium">
+                        ${iconSvg('shield', 'w-3.5 h-3.5 text-emerald-600')}
+                        100% Diproses di Perangkat
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>PDF, JPG, PNG, WebP, DOCX, TXT</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Pilihan Tindakan Otomatis</span>
+                    </div>
+                  </div>
+                  <div class="lg:col-span-5">
+                    <button type="button" id="btn-home-dropcard" class="w-full text-left rounded-2xl bg-white border border-dashed border-zinc-300 hover:border-blue-500 p-6 sm:p-7 shadow-sm transition-colors group">
+                      <div class="flex items-center justify-between mb-5">
+                        <div class="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                          ${iconSvg('upload', 'w-4 h-4')}
+                        </div>
+                        <span class="font-mono text-[11px] text-zinc-400">DRAG &amp; DROP</span>
+                      </div>
+                      <div class="font-display text-base font-semibold text-zinc-900 mb-1">Lepaskan dokumen di sini</div>
+                      <p class="text-xs text-zinc-500 leading-relaxed">
+                        Setelah file masuk, Anda langsung bisa memilih tindakan: Kompres PDF, Gabung PDF, Pisah Halaman, Edit &amp; Tanda Tangan, atau Konversi format.
+                      </p>
+                      ${latest ? `
+                        <div data-action="use-latest-home" class="mt-4 pt-3.5 border-t border-zinc-100 flex items-center justify-between gap-2 text-xs hover:text-blue-600 transition-colors">
+                          <span class="text-zinc-500 truncate">Terakhir: <strong class="font-medium text-zinc-800">${escHtml(latest.filename)}</strong></span>
+                          <span class="font-mono text-zinc-400 tabular-nums shrink-0">${formatBytes(latest.size)}</span>
+                        </div>
+                      ` : ''}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <div class="space-y-9">
+                ${sections.map((sec) => {
+                  const items = TOOLS.filter((t) => t.category === sec.category);
+                  return `
+                    <section class="space-y-4">
+                      <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 border-b border-zinc-200/80 pb-3">
+                        <h2 class="font-display text-lg font-semibold text-zinc-900 tracking-tight">${sec.title}</h2>
+                        <p class="text-xs sm:text-sm text-zinc-500">${sec.subtitle}</p>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        ${items.map((tool) => `
+                          <button type="button" data-action="tool" data-tool="${tool.id}" class="group bg-white rounded-2xl border border-zinc-200/90 hover:border-zinc-400 hover:shadow-paper p-5 text-left flex flex-col justify-between gap-4 transition-all active:scale-[0.99]">
+                            <div class="flex items-start justify-between gap-3">
+                              ${schematicSvg(tool.id)}
+                              <span class="w-8 h-8 rounded-lg bg-zinc-50 group-hover:bg-blue-50 text-zinc-400 group-hover:text-blue-600 flex items-center justify-center transition-colors shrink-0">
+                                ${iconSvg('arrowRight', 'w-4 h-4 transition-transform group-hover:translate-x-0.5')}
+                              </span>
+                            </div>
+                            <div>
+                              <h3 class="font-display text-base font-semibold text-zinc-900 mb-1">${tool.name}</h3>
+                              <p class="text-xs text-zinc-500 leading-relaxed">${tool.description}</p>
+                            </div>
+                          </button>
+                        `).join('')}
+                      </div>
+                    </section>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        function renderActionPicker() {
+          const files = state.actionPickerFiles;
+          if (!files || !files.length) return '';
+          const first = files[0];
+          const lower = first.name.toLowerCase();
+          const totalBytes = files.reduce((s, f) => s + f.size, 0);
+          const isImg = files.every((f) => f.type.startsWith('image/'));
+          const isDoc = lower.endsWith('.docx') || lower.endsWith('.txt') || lower.endsWith('.md');
+          const isPdf = !isImg && !isDoc;
+
+          let options = [];
+          if (isPdf) {
+            if (files.length > 1) {
+              options = [
+                { toolId: 'merge', title: 'Gabung PDF', desc: `Satukan ${files.length} file PDF menjadi satu dokumen berurutan.`, icon: 'files' },
+                { toolId: 'compress', title: 'Kompres File (Batch)', desc: `Perkecil ukuran semua ${files.length} PDF sekaligus ke dalam arsip ZIP.`, icon: 'minimize' },
+              ];
+            } else {
+              options = [
+                { toolId: 'compress', title: 'Kompres File', desc: 'Perkecil ukuran file PDF agar ringan dikirim via email atau WhatsApp.', icon: 'minimize' },
+                { toolId: 'merge', title: 'Gabung PDF', desc: 'Tambahkan dan gabungkan dokumen ini dengan file PDF lainnya.', icon: 'files' },
+                { toolId: 'organize', title: 'Pisah & Atur Halaman', desc: 'Ekstrak halaman tertentu, putar 90°, hapus, atau ubah urutan.', icon: 'scissors' },
+                { toolId: 'edit-pdf', title: 'Edit & Tanda Tangan', desc: 'Tambahkan catatan teks, tanda tangan digital, watermark, dan nomor.', icon: 'pen' },
+                { toolId: 'pdf-to-images', title: 'Konversi ke Gambar', desc: 'Ubah halaman PDF menjadi gambar PNG atau JPG resolusi tinggi.', icon: 'imagePlus' },
+                { toolId: 'pdf-to-text', title: 'Ekstrak ke Teks / Word', desc: 'Ambil isi teks dari PDF untuk disalin atau disimpan ke DOC/TXT.', icon: 'fileText' },
+              ];
+            }
+          } else if (isImg) {
+            options = [
+              { toolId: 'images-to-pdf', title: 'Konversi Gambar ke PDF', desc: `Ubah ${files.length} gambar menjadi satu dokumen PDF dengan ukuran kertas rapi.`, icon: 'imagePlus' },
+            ];
+          } else {
+            options = [
+              { toolId: 'doc-to-pdf', title: 'Konversi Word / Teks ke PDF', desc: 'Sunting isi dokumen terlebih dahulu lalu ekspor ke file PDF.', icon: 'fileText' },
+            ];
+          }
+
+          return `
+            <div id="action-picker-backdrop" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-950/40 backdrop-blur-[2px] p-0 sm:p-4" role="dialog" aria-modal="true">
+              <div id="action-picker-card" class="w-full sm:max-w-lg bg-white border border-zinc-200 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[88vh] flex flex-col">
+                <div class="sm:hidden pt-2.5 pb-1 flex justify-center"><span class="w-10 h-1 rounded-full bg-zinc-300"></span></div>
+                <div class="px-5 py-4 border-b border-zinc-200 flex items-start justify-between gap-4">
+                  <div class="min-w-0">
+                    <h2 class="font-display text-base sm:text-lg font-semibold text-zinc-900">Pilih tindakan untuk file ini</h2>
+                    <div class="mt-1 flex items-center gap-2 text-xs text-zinc-500 font-mono tabular-nums truncate">
+                      <span class="font-sans text-zinc-700 font-medium truncate">${files.length === 1 ? escHtml(first.name) : `${files.length} file dipilih`}</span>
+                      <span aria-hidden="true">·</span>
+                      <span class="shrink-0">${formatBytes(totalBytes)}</span>
+                    </div>
+                  </div>
+                  <button type="button" id="btn-close-picker" aria-label="Tutup pilihan" class="min-h-[40px] min-w-[40px] rounded-xl hover:bg-zinc-100 flex items-center justify-center text-zinc-500 hover:text-zinc-900 shrink-0">
+                    ${iconSvg('x', 'w-4 h-4')}
+                  </button>
+                </div>
+                <div class="p-3 sm:p-4 overflow-y-auto divide-y divide-zinc-100">
+                  ${options.map((opt, idx) => `
+                    <button type="button" data-action="pick-tool" data-tool="${opt.toolId}" class="w-full min-h-[56px] px-3 py-3 rounded-xl hover:bg-zinc-50 active:bg-zinc-100 flex items-center justify-between gap-3.5 text-left transition-colors group">
+                      <div class="flex items-center gap-3.5 min-w-0">
+                        <div class="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${idx === 0 ? 'bg-blue-50 border-blue-200 text-blue-600 group-hover:bg-blue-600 group-hover:text-white' : 'bg-zinc-50 border-zinc-200 text-zinc-600 group-hover:bg-zinc-900 group-hover:text-white group-hover:border-zinc-900'}">
+                          ${iconSvg(opt.icon, 'w-4 h-4')}
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-sm font-semibold text-zinc-900">${opt.title}</div>
+                          <div class="text-xs text-zinc-500 leading-snug mt-0.5">${opt.desc}</div>
+                        </div>
+                      </div>
+                      ${iconSvg('arrowRight', 'w-4 h-4 text-zinc-400 group-hover:text-zinc-900 transition-all shrink-0')}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        function renderDropzone(cfg) {
+          const latest = getLatestPdfResult();
+          const showLatest = latest && cfg.accept.includes('pdf');
+          return `
+            <div class="w-full rounded-3xl bg-paper-grid border border-zinc-200/90 p-3 sm:p-5">
+              <div id="tool-dropzone" class="rounded-2xl border border-dashed border-zinc-300 hover:border-zinc-400 transition-all p-8 sm:p-12 lg:p-16 text-center bg-white shadow-paper">
+                <div class="max-w-md mx-auto flex flex-col items-center">
+                  <div class="w-12 h-12 rounded-2xl bg-zinc-900 text-white flex items-center justify-center mb-5 shadow-sm">
+                    ${iconSvg('upload', 'w-5 h-5')}
+                  </div>
+                  <h2 class="font-display text-lg sm:text-xl font-semibold text-zinc-900 mb-2 text-balance">${cfg.title}</h2>
+                  <p class="text-sm text-zinc-500 mb-6 leading-relaxed">${cfg.subtitle}</p>
+                  <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 w-full sm:w-auto">
+                    <button type="button" id="btn-tool-pick" class="min-h-[46px] px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors">
+                      ${iconSvg('upload', 'w-4 h-4 shrink-0')}
+                      <span>${cfg.multiple ? 'Pilih File dari Perangkat' : 'Pilih Dokumen'}</span>
+                    </button>
+                    ${cfg.sampleLabel ? `
+                      <button type="button" id="btn-tool-sample" class="min-h-[46px] px-5 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors">
+                        ${iconSvg('filePlus', 'w-4 h-4 shrink-0 text-blue-600')}
+                        <span>${cfg.sampleLabel}</span>
+                      </button>
+                    ` : ''}
+                  </div>
+                  <p class="mt-6 font-mono text-xs text-zinc-400 tabular-nums">${cfg.hint}</p>
+                  ${showLatest ? `
+                    <div class="mt-6 pt-5 border-t border-zinc-100 w-full">
+                      <button type="button" id="btn-use-latest" class="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 flex items-center justify-between gap-3 text-left transition-colors">
+                        <div class="min-w-0">
+                          <div class="text-xs text-zinc-500">Gunakan hasil terakhir</div>
+                          <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(latest.filename)}</div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0 text-xs font-medium text-blue-600">
+                          <span class="font-mono text-zinc-400 tabular-nums hidden sm:inline">${formatBytes(latest.size)}</span>
+                          <span>Pakai</span>
+                          ${iconSvg('arrowRight', 'w-3.5 h-3.5')}
+                        </div>
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        function renderResultBanner() {
+          const r = state.result;
+          if (!r) return '';
+          const pct = r.originalSize && r.originalSize > 0 ? Math.round(((r.originalSize - r.size) / r.originalSize) * 100) : null;
+          const chainTargets = [
+            { id: 'edit-pdf', label: 'Edit & TTD' },
+            { id: 'organize', label: 'Atur Halaman' },
+            { id: 'compress', label: 'Kompres' },
+            { id: 'pdf-to-images', label: 'Ke Gambar' },
+          ].filter((t) => t.id !== r.toolId);
+
+          return `
+            <div class="bg-white border border-zinc-200 shadow-paper rounded-2xl p-5 sm:p-6 mb-5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex items-start gap-3.5 min-w-0">
+                  <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0 mt-0.5 text-emerald-600">
+                    ${iconSvg('checkCircle', 'w-5 h-5')}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium text-emerald-700 mb-0.5">Dokumen siap diunduh</div>
+                    <h3 class="font-display text-base font-semibold text-zinc-900 truncate">${escHtml(r.filename)}</h3>
+                    <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 font-mono tabular-nums">
+                      <span>${formatBytes(r.size)}</span>
+                      ${r.originalSize && pct !== null ? `
+                        <span aria-hidden="true">·</span>
+                        <span class="${pct > 0 ? 'text-emerald-700 font-medium' : 'text-zinc-500'}">
+                          ${pct > 0 ? `Hemat ${pct}% dari ${formatBytes(r.originalSize)}` : `Asli ${formatBytes(r.originalSize)}`}
+                        </span>
+                      ` : ''}
+                      ${r.extraNote ? `<span aria-hidden="true">·</span><span class="font-sans">${escHtml(r.extraNote)}</span>` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2.5 shrink-0">
+                  <button type="button" id="btn-download-result" class="min-h-[44px] flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors">
+                    ${iconSvg('download', 'w-4 h-4 shrink-0')}
+                    <span>Unduh File</span>
+                  </button>
+                  <button type="button" id="btn-reset-workspace" title="Proses dokumen baru" class="min-h-[44px] min-w-[44px] px-3 py-2.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-zinc-600 inline-flex items-center justify-center transition-colors">
+                    ${iconSvg('rotateCw', 'w-4 h-4')}
+                  </button>
+                </div>
+              </div>
+              ${r.isPdf ? `
+                <div class="mt-5 pt-4 border-t border-zinc-100 flex flex-wrap items-center gap-2">
+                  <span class="text-xs text-zinc-500 mr-1">Lanjutkan ke alat lain:</span>
+                  ${chainTargets.map((t) => `
+                    <button type="button" data-action="chain-result" data-tool="${t.id}" class="min-h-[36px] px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-medium text-zinc-700 inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span>${t.label}</span>
+                      ${iconSvg('arrowRight', 'w-3 h-3 text-zinc-400')}
+                    </button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }
+
+        function renderError() {
+          return state.errorMsg
+            ? `<div class="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">${escHtml(state.errorMsg)}</div>`
+            : '';
+        }
+
+        function renderBusy() {
+          return `
+            <div class="bg-white border border-zinc-200 rounded-2xl p-12 flex flex-col items-center justify-center text-center shadow-paper">
+              <div class="w-7 h-7 text-blue-600 animate-spin mb-3">${iconSvg('loader', 'w-7 h-7')}</div>
+              <div id="busy-text" class="text-sm font-medium text-zinc-900">${escHtml(state.busyMsg || 'Memproses...')}</div>
+              <p class="text-xs text-zinc-500 mt-1">Mohon tunggu sebentar...</p>
+            </div>
+          `;
+        }
+
+        // ---- MERGE ----
+        function renderMerge() {
+          if (!state.mergeItems.length) {
+            return renderError() + renderDropzone({
+              title: 'Gabungkan beberapa file PDF menjadi satu',
+              subtitle: 'Seret dan lepas beberapa dokumen PDF ke sini, lalu atur urutannya dengan cepat sebelum digabungkan.',
+              accept: '.pdf,application/pdf',
+              multiple: true,
+              hint: 'Mendukung banyak file PDF sekaligus · Diproses lokal di perangkat Anda',
+              sampleLabel: 'Muat 2 PDF Contoh',
+            });
+          }
+          const totPages = state.mergeItems.reduce((a, b) => a + b.pageCount, 0);
+          const totBytes = state.mergeItems.reduce((a, b) => a + b.size, 0);
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-2 text-xs text-zinc-500 font-mono tabular-nums">
+                    <span>${state.mergeItems.length} file</span><span aria-hidden="true">·</span>
+                    <span>${totPages} halaman</span><span aria-hidden="true">·</span>
+                    <span>${formatBytes(totBytes)}</span>
+                  </div>
+                  <button type="button" id="btn-merge-add" class="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap">
+                    ${iconSvg('plus', 'w-3.5 h-3.5')}<span>Tambah PDF</span>
+                  </button>
+                </div>
+                <div class="divide-y divide-zinc-100">
+                  ${state.mergeItems.map((it, idx) => `
+                    <div class="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-zinc-50/70">
+                      <div class="flex items-center gap-3.5 min-w-0">
+                        <span class="w-7 h-7 rounded-lg bg-zinc-100 text-zinc-600 font-mono text-xs tabular-nums flex items-center justify-center shrink-0">${idx + 1}</span>
+                        <div class="min-w-0">
+                          <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(it.name)}</div>
+                          <div class="text-xs text-zinc-500 font-mono tabular-nums mt-0.5">${it.pageCount} halaman · ${formatBytes(it.size)}</div>
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" data-action="merge-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] rounded-lg hover:bg-zinc-100 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowUp', 'w-4 h-4')}</button>
+                        <button type="button" data-action="merge-down" data-idx="${idx}" ${idx === state.mergeItems.length - 1 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] rounded-lg hover:bg-zinc-100 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowDown', 'w-4 h-4')}</button>
+                        <button type="button" data-action="merge-del" data-id="${it.id}" class="min-h-[40px] min-w-[40px] rounded-lg hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-zinc-400">${iconSvg('trash', 'w-4 h-4')}</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <div>
+                  <h3 class="font-display text-sm font-semibold text-zinc-900 mb-1">Pengaturan Gabung</h3>
+                  <p class="text-xs text-zinc-500 leading-relaxed">Urutan penggabungan mengikuti daftar dari atas ke bawah.</p>
+                </div>
+                <div>
+                  <label for="merge-filename" class="block text-xs font-medium text-zinc-700 mb-1.5">Nama file hasil</label>
+                  <div class="flex items-center rounded-xl border border-zinc-200 focus-within:border-blue-600 bg-zinc-50/50 overflow-hidden">
+                    <input id="merge-filename" type="text" value="${escHtml(state.mergeOutputName)}" class="w-full px-3.5 py-2.5 text-sm bg-transparent text-zinc-900 focus:outline-none" />
+                    <span class="pr-3.5 text-xs font-mono text-zinc-400">.pdf</span>
+                  </div>
+                </div>
+                <button type="button" id="btn-run-merge" ${state.mergeItems.length < 2 || state.busyMsg ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 disabled:text-zinc-500 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors">
+                  ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>${escHtml(state.busyMsg)}</span>` : `${iconSvg('files', 'w-4 h-4')}<span>Gabungkan ${state.mergeItems.length} PDF</span>`}
+                </button>
+                ${state.mergeItems.length < 2 ? '<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">Tambahkan minimal 1 file PDF lagi untuk mulai menggabungkan.</p>' : ''}
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- ORGANIZE / SPLIT ----
+        function renderOrganize() {
+          if (state.busyMsg && !state.orgPages.length) return renderBusy();
+          if (!state.orgFile) {
+            return renderError() + renderDropzone({
+              title: 'Pisah, ekstrak, putar, atau susun ulang halaman PDF',
+              subtitle: 'Lihat setiap halaman secara visual. Pilih halaman tertentu untuk diekstrak, pisah ke arsip ZIP, putar orientasi, atau hapus halaman.',
+              accept: '.pdf,application/pdf',
+              multiple: false,
+              hint: 'Kualitas asli · 1 file PDF',
+              sampleLabel: 'Coba Dokumen Contoh',
+            });
+          }
+          const selCount = state.orgPages.filter((p) => p.selected).length;
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(state.orgFile.name)}</div>
+                    <div class="text-xs text-zinc-500 font-mono tabular-nums mt-0.5">${state.orgPages.length} halaman · ${selCount} dipilih · ${formatBytes(state.orgFile.size)}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="btn-org-select-all" class="min-h-[38px] px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700 whitespace-nowrap">
+                      ${selCount === state.orgPages.length ? 'Batal Pilih' : 'Pilih Semua'}
+                    </button>
+                    <button type="button" id="btn-org-rotate-all" class="min-h-[38px] px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700 inline-flex items-center gap-1.5 whitespace-nowrap">
+                      ${iconSvg('rotateCw', 'w-3.5 h-3.5')}<span>Putar Semua</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="p-4 sm:p-5 bg-paper-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  ${state.orgPages.map((p, idx) => `
+                    <div class="rounded-xl border p-2.5 transition-all flex flex-col bg-white ${p.selected ? 'border-blue-600 ring-2 ring-blue-600/15 shadow-sm' : 'border-zinc-200/90 hover:border-zinc-300'}">
+                      <button type="button" data-action="org-toggle" data-id="${p.id}" class="relative aspect-[3/4] w-full bg-white rounded-lg border border-zinc-200 overflow-hidden flex items-center justify-center mb-2.5">
+                        <img src="${p.thumbnailUrl}" alt="Halaman ${p.pageNumber}" style="transform:rotate(${p.rotation}deg)" class="max-w-full max-h-full object-contain transition-transform" />
+                        <span class="absolute top-2 left-2 w-6 h-6 rounded-md flex items-center justify-center border text-xs font-medium ${p.selected ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white/90 border-zinc-300 text-zinc-600'}">${p.selected ? '✓' : ''}</span>
+                        <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-zinc-900/75 text-white font-mono text-[11px] tabular-nums">${p.pageNumber}</span>
+                      </button>
+                      <div class="flex items-center justify-between gap-1">
+                        <div class="flex items-center gap-0.5">
+                          <button type="button" data-action="org-left" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} class="min-h-[36px] min-w-[32px] rounded-md hover:bg-zinc-200/70 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowLeft', 'w-3.5 h-3.5')}</button>
+                          <button type="button" data-action="org-right" data-idx="${idx}" ${idx === state.orgPages.length - 1 ? 'disabled' : ''} class="min-h-[36px] min-w-[32px] rounded-md hover:bg-zinc-200/70 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowRight', 'w-3.5 h-3.5')}</button>
+                        </div>
+                        <div class="flex items-center gap-0.5">
+                          <button type="button" data-action="org-rot" data-id="${p.id}" class="min-h-[36px] min-w-[32px] rounded-md hover:bg-zinc-200/70 flex items-center justify-center text-zinc-600">${iconSvg('rotateCw', 'w-3.5 h-3.5')}</button>
+                          <button type="button" data-action="org-del" data-id="${p.id}" class="min-h-[36px] min-w-[32px] rounded-md hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-zinc-400">${iconSvg('trash', 'w-3.5 h-3.5')}</button>
+                        </div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <div>
+                  <h3 class="font-display text-sm font-semibold text-zinc-900 mb-1">Mode Ekspor Halaman</h3>
+                  <p class="text-xs text-zinc-500">Ketuk kartu halaman untuk memilih atau membatalkan pilihan halaman.</p>
+                </div>
+                <div class="space-y-2.5">
+                  ${[
+                    { id: 'single-pdf', title: 'Simpan Semua Urutan Baru', desc: `Ekspor ${state.orgPages.length} halaman sesuai urutan dan rotasi saat ini ke 1 PDF.` },
+                    { id: 'selected-pdf', title: 'Ekstrak Halaman Terpilih', desc: `Gabungkan ${selCount} halaman yang dicentang menjadi 1 file PDF baru.` },
+                    { id: 'split-zip', title: 'Pisah per Halaman (ZIP)', desc: `Pecah menjadi ${selCount > 0 ? selCount : state.orgPages.length} file PDF terpisah dalam 1 arsip ZIP.` },
+                  ].map((m) => `
+                    <button type="button" data-action="org-mode" data-mode="${m.id}" class="w-full p-3.5 rounded-xl border text-left transition-colors ${state.orgMode === m.id ? 'border-blue-600 bg-blue-50/40' : 'border-zinc-200 hover:bg-zinc-50'}">
+                      <div class="text-sm font-medium text-zinc-900">${m.title}</div>
+                      <div class="text-xs text-zinc-500 mt-0.5">${m.desc}</div>
+                    </button>
+                  `).join('')}
+                </div>
+                <div class="space-y-2.5 pt-2 border-t border-zinc-100">
+                  <button type="button" id="btn-run-org" ${state.busyMsg || (state.orgMode === 'selected-pdf' && selCount === 0) ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 disabled:text-zinc-500 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors">
+                    ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>Memproses...</span>` : `${iconSvg('download', 'w-4 h-4')}<span>${state.orgMode === 'split-zip' ? 'Pisah & Unduh ZIP' : 'Ekspor PDF'}</span>`}
+                  </button>
+                  <button type="button" id="btn-reset-workspace" class="w-full min-h-[40px] px-4 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-600">Ganti File PDF</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- IMAGES -> PDF ----
+        function renderImagesToPdf() {
+          if (!state.imgItems.length) {
+            return renderError() + renderDropzone({
+              title: 'Ubah kumpulan gambar menjadi satu file PDF',
+              subtitle: 'Pilih foto JPG, PNG, atau WebP lalu atur ukuran kertas, margin, dan urutan halaman.',
+              accept: 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp',
+              multiple: true,
+              hint: 'JPG, PNG, WebP · Bisa pilih banyak gambar sekaligus',
+              sampleLabel: 'Muat 2 Gambar Contoh',
+            });
+          }
+          const totalBytes = state.imgItems.reduce((a, b) => a + b.file.size, 0);
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="text-xs text-zinc-500 font-mono tabular-nums">${state.imgItems.length} gambar · ${formatBytes(totalBytes)}</div>
+                  <button type="button" id="btn-img-add" class="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap">
+                    ${iconSvg('plus', 'w-3.5 h-3.5')}<span>Tambah Gambar</span>
+                  </button>
+                </div>
+                <div class="p-4 sm:p-5 bg-paper-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  ${state.imgItems.map((it, idx) => `
+                    <div class="rounded-xl border border-zinc-200 bg-white p-2.5 flex flex-col">
+                      <div class="relative aspect-[3/4] bg-white rounded-lg border border-zinc-200 overflow-hidden flex items-center justify-center mb-2">
+                        <img src="${it.previewUrl}" alt="${escHtml(it.file.name)}" class="max-w-full max-h-full object-contain"/>
+                        <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-zinc-900/75 text-white font-mono text-[11px] tabular-nums">${idx + 1}</span>
+                      </div>
+                      <div class="text-xs text-zinc-700 truncate mb-2">${escHtml(it.file.name)}</div>
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-0.5">
+                          <button type="button" data-action="img-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} class="min-h-[36px] min-w-[32px] rounded-md hover:bg-zinc-200/70 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowUp', 'w-3.5 h-3.5')}</button>
+                          <button type="button" data-action="img-down" data-idx="${idx}" ${idx === state.imgItems.length - 1 ? 'disabled' : ''} class="min-h-[36px] min-w-[32px] rounded-md hover:bg-zinc-200/70 disabled:opacity-30 flex items-center justify-center text-zinc-600">${iconSvg('arrowDown', 'w-3.5 h-3.5')}</button>
+                        </div>
+                        <button type="button" data-action="img-del" data-id="${it.id}" class="min-h-[36px] min-w-[32px] rounded-md hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-zinc-400">${iconSvg('trash', 'w-3.5 h-3.5')}</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <h3 class="font-display text-sm font-semibold text-zinc-900">Tata Letak Halaman</h3>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Ukuran Kertas</div>
+                  <div class="grid grid-cols-3 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${['a4', 'letter', 'fit'].map((sz) => `
+                      <button type="button" data-action="img-sz" data-val="${sz}" class="min-h-[38px] rounded-lg text-xs font-medium transition-colors ${state.imgOptions.pageSize === sz ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">
+                        ${sz === 'a4' ? 'A4' : sz === 'letter' ? 'Letter' : 'Asli'}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Margin</div>
+                  <div class="grid grid-cols-3 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${['none', 'small', 'normal'].map((m) => `
+                      <button type="button" data-action="img-mg" data-val="${m}" class="min-h-[38px] rounded-lg text-xs font-medium transition-colors ${state.imgOptions.margin === m ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">
+                        ${m === 'none' ? 'Nol' : m === 'small' ? 'Kecil' : 'Normal'}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+                ${state.imgOptions.pageSize !== 'fit' ? `
+                  <div>
+                    <div class="text-xs font-medium text-zinc-700 mb-2">Orientasi</div>
+                    <div class="grid grid-cols-3 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                      ${['auto', 'portrait', 'landscape'].map((or) => `
+                        <button type="button" data-action="img-or" data-val="${or}" class="min-h-[38px] rounded-lg text-xs font-medium transition-colors ${state.imgOptions.orientation === or ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">
+                          ${or === 'auto' ? 'Auto' : or === 'portrait' ? 'Potret' : 'Lanskap'}
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+                <button type="button" id="btn-run-img2pdf" ${state.busyMsg ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors">
+                  ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>Mengonversi...</span>` : `${iconSvg('download', 'w-4 h-4')}<span>Buat PDF (${state.imgItems.length} Gambar)</span>`}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- DOC / TEXT -> PDF ----
+        function renderDocToPdf() {
+          if (!state.docLoaded) {
+            return renderError() + renderDropzone({
+              title: 'Konversi Word (.docx), Teks, atau Markdown ke PDF',
+              subtitle: 'Unggah file DOCX/TXT/MD untuk langsung disunting dan diekspor ke PDF, atau mulai menulis dokumen baru.',
+              accept: '.docx,.txt,.md,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown',
+              multiple: false,
+              hint: 'DOCX, TXT, MD · Mendukung penyuntingan sebelum ekspor',
+              sampleLabel: 'Mulai dari Teks Contoh',
+            });
+          }
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl p-4 sm:p-6 space-y-4">
+                <div>
+                  <label for="doc-title-input" class="block text-xs font-medium text-zinc-500 mb-1">Judul Dokumen (opsional)</label>
+                  <input id="doc-title-input" type="text" value="${escHtml(state.docTitle)}" placeholder="Masukkan judul dokumen..." class="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-blue-600 focus:outline-none text-base font-display font-semibold text-zinc-900"/>
+                </div>
+                <div>
+                  <label for="doc-body-input" class="block text-xs font-medium text-zinc-500 mb-1">Isi Dokumen</label>
+                  <textarea id="doc-body-input" rows="14" placeholder="Ketik atau tempel teks dokumen di sini..." class="w-full px-4 py-3 rounded-xl border border-zinc-200 focus:border-blue-600 focus:outline-none text-sm text-zinc-800 leading-relaxed resize-y">${escHtml(state.docContent)}</textarea>
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <h3 class="font-display text-sm font-semibold text-zinc-900">Pengaturan Ekspor PDF</h3>
+                <div>
+                  <label for="doc-filename-input" class="block text-xs font-medium text-zinc-700 mb-1.5">Nama file hasil</label>
+                  <div class="flex items-center rounded-xl border border-zinc-200 bg-zinc-50/50 overflow-hidden">
+                    <input id="doc-filename-input" type="text" value="${escHtml(state.docFilename)}" class="w-full px-3.5 py-2.5 text-sm bg-transparent text-zinc-900 focus:outline-none"/>
+                    <span class="pr-3.5 text-xs font-mono text-zinc-400">.pdf</span>
+                  </div>
+                </div>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Ukuran Kertas</div>
+                  <div class="grid grid-cols-2 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${['a4', 'letter'].map((sz) => `
+                      <button type="button" data-action="doc-sz" data-val="${sz}" class="min-h-[38px] rounded-lg text-xs font-medium ${state.docPageSize === sz ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">${sz.toUpperCase()}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div>
+                  <div class="flex items-center justify-between text-xs font-medium text-zinc-700 mb-2">
+                    <span>Ukuran Huruf</span>
+                    <span id="doc-fs-val" class="font-mono tabular-nums text-zinc-500">${state.docFontSize} pt</span>
+                  </div>
+                  <input id="doc-fs-range" type="range" min="9" max="16" value="${state.docFontSize}" class="w-full accent-blue-600"/>
+                </div>
+                <div class="space-y-2.5 pt-2 border-t border-zinc-100">
+                  <button type="button" id="btn-run-doc2pdf" ${state.busyMsg ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2">
+                    ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>Membuat PDF...</span>` : `${iconSvg('download', 'w-4 h-4')}<span>Konversi ke PDF</span>`}
+                  </button>
+                  <button type="button" id="btn-reset-workspace" class="w-full min-h-[40px] px-4 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-600">Unggah File Lain</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- PDF -> IMAGES ----
+        function renderPdfToImages() {
+          if (state.busyMsg && !state.p2iPages.length) return renderBusy();
+          if (!state.p2iFile) {
+            return renderError() + renderDropzone({
+              title: 'Ubah halaman PDF menjadi gambar PNG atau JPG',
+              subtitle: 'Pilih halaman tertentu atau konversi seluruh dokumen menjadi gambar beresolusi tinggi.',
+              accept: '.pdf,application/pdf',
+              multiple: false,
+              hint: 'File PDF · Diproses lokal di perangkat Anda',
+              sampleLabel: 'Coba Dokumen Contoh',
+            });
+          }
+          const selCount = state.p2iPages.filter((p) => p.selected).length;
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(state.p2iFile.name)}</div>
+                    <div class="text-xs text-zinc-500 font-mono tabular-nums">${selCount} dari ${state.p2iPages.length} halaman dipilih</div>
+                  </div>
+                  <button type="button" id="btn-p2i-all" class="min-h-[38px] px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700 whitespace-nowrap">
+                    ${selCount === state.p2iPages.length ? 'Batal Semua' : 'Pilih Semua'}
+                  </button>
+                </div>
+                <div class="p-4 sm:p-5 bg-paper-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  ${state.p2iPages.map((p) => `
+                    <button type="button" data-action="p2i-toggle" data-id="${p.id}" class="rounded-xl border p-2.5 text-left transition-colors bg-white ${p.selected ? 'border-blue-600 ring-2 ring-blue-600/15' : 'border-zinc-200'}">
+                      <div class="relative aspect-[3/4] bg-white rounded-lg border border-zinc-200 overflow-hidden flex items-center justify-center mb-2">
+                        <img src="${p.thumbnailUrl}" alt="Halaman ${p.pageNumber}" class="max-w-full max-h-full object-contain"/>
+                        <span class="absolute top-2 left-2 w-6 h-6 rounded-md flex items-center justify-center border text-xs font-medium ${p.selected ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white/90 border-zinc-300 text-zinc-500'}">${p.selected ? '✓' : ''}</span>
+                      </div>
+                      <div class="text-xs font-mono text-zinc-600 tabular-nums text-center">Halaman ${p.pageNumber}</div>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <h3 class="font-display text-sm font-semibold text-zinc-900">Pengaturan Gambar</h3>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Format Output</div>
+                  <div class="grid grid-cols-2 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${['png', 'jpeg'].map((fmt) => `
+                      <button type="button" data-action="p2i-fmt" data-val="${fmt}" class="min-h-[38px] rounded-lg text-xs font-medium ${state.p2iFormat === fmt ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">
+                        ${fmt === 'png' ? 'PNG (Tajam)' : 'JPG (Ringan)'}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Resolusi Render</div>
+                  <div class="grid grid-cols-3 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${[{ v: 1, l: '1x Standar' }, { v: 2, l: '2x HD' }, { v: 3, l: '3x Ultra' }].map((o) => `
+                      <button type="button" data-action="p2i-scale" data-val="${o.v}" class="min-h-[38px] rounded-lg text-xs font-medium ${state.p2iScale === o.v ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">${o.l}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="space-y-2.5 pt-2 border-t border-zinc-100">
+                  <button type="button" id="btn-run-p2i" ${state.busyMsg || selCount === 0 ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2">
+                    ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>${escHtml(state.busyMsg)}</span>` : `${iconSvg('download', 'w-4 h-4')}<span>Unduh ${selCount > 1 ? `ZIP (${selCount} Gambar)` : 'Gambar'}</span>`}
+                  </button>
+                  <button type="button" id="btn-reset-workspace" class="w-full min-h-[40px] px-4 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-600">Ganti File PDF</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- PDF -> TEXT / WORD ----
+        function renderPdfToText() {
+          if (state.busyMsg) return renderBusy();
+          if (!state.p2tFile) {
+            return renderError() + renderDropzone({
+              title: 'Ekstrak teks dari PDF ke format Word atau TXT',
+              subtitle: 'Ambil seluruh teks dari file PDF agar mudah disalin, diedit, atau disimpan sebagai dokumen Word (.doc) dan TXT.',
+              accept: '.pdf,application/pdf',
+              multiple: false,
+              hint: 'File PDF · Diproses lokal di perangkat Anda',
+              sampleLabel: 'Coba Dokumen Contoh',
+            });
+          }
+          return `
+            ${renderResultBanner()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(state.p2tFile.name)}</div>
+                    <div class="text-xs text-zinc-500 font-mono tabular-nums">${state.p2tText.length} karakter · ${formatBytes(state.p2tFile.size)}</div>
+                  </div>
+                  <button type="button" id="btn-p2t-copy" class="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap">
+                    ${state.p2tCopied ? `${iconSvg('check', 'w-3.5 h-3.5 text-emerald-600')}<span>Disalin</span>` : `${iconSvg('copy', 'w-3.5 h-3.5')}<span>Salin Teks</span>`}
+                  </button>
+                </div>
+                <div class="p-4 sm:p-5">
+                  <textarea id="p2t-textarea" rows="15" placeholder="Tidak ada teks yang terdeteksi di PDF ini." class="w-full px-4 py-3 rounded-xl border border-zinc-200 focus:border-blue-600 focus:outline-none text-sm text-zinc-800 leading-relaxed resize-y">${escHtml(state.p2tText)}</textarea>
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <h3 class="font-display text-sm font-semibold text-zinc-900">Simpan Teks Ekstraksi</h3>
+                <div>
+                  <div class="text-xs font-medium text-zinc-700 mb-2">Pilih Format File</div>
+                  <div class="grid grid-cols-3 gap-1.5 p-1 bg-zinc-100 rounded-xl">
+                    ${['txt', 'doc', 'md'].map((fmt) => `
+                      <button type="button" data-action="p2t-fmt" data-val="${fmt}" class="min-h-[38px] rounded-lg text-xs font-medium ${state.p2tFormat === fmt ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">.${fmt.toUpperCase()}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="space-y-2.5 pt-2 border-t border-zinc-100">
+                  <button type="button" id="btn-run-p2t" ${!state.p2tText.trim() ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2">
+                    ${iconSvg('download', 'w-4 h-4')}<span>Unduh sebagai .${state.p2tFormat.toUpperCase()}</span>
+                  </button>
+                  <button type="button" id="btn-reset-workspace" class="w-full min-h-[40px] px-4 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-600">Ganti File PDF</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- EDIT & TANDA TANGAN ----
+        function renderEdit() {
+          if (!state.editFile) {
+            return renderError() + renderDropzone({
+              title: 'Edit PDF, tambah teks, tanda tangan digital, atau watermark',
+              subtitle: 'Ketuk halaman untuk menempatkan catatan teks, buat tanda tangan langsung dengan jari atau mouse, dan tambahkan nomor halaman.',
+              accept: '.pdf,application/pdf',
+              multiple: false,
+              hint: 'File PDF · Mendukung sentuhan (HP) dan mouse (PC)',
+              sampleLabel: 'Coba Dokumen Contoh',
+            });
+          }
+          const pageTexts = state.editTexts.filter((t) => t.pageIndex === state.editCurrentPage);
+          const pageSigs = state.editSigs.filter((s) => s.pageIndex === state.editCurrentPage);
+          const pv = state.editPreview;
+
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(state.editFile.name)}</div>
+                    <div class="text-xs text-zinc-500 font-mono tabular-nums">${formatBytes(state.editFile.size)} · ${state.editTexts.length + state.editSigs.length} elemen</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-edit-prev" ${state.editCurrentPage === 0 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] rounded-lg border border-zinc-200 hover:bg-zinc-50 disabled:opacity-35 flex items-center justify-center text-zinc-700">${iconSvg('chevronLeft', 'w-4 h-4')}</button>
+                    <span class="px-2.5 text-xs font-mono tabular-nums text-zinc-700 whitespace-nowrap">${state.editCurrentPage + 1} / ${state.editPageCount}</span>
+                    <button type="button" id="btn-edit-next" ${state.editCurrentPage >= state.editPageCount - 1 ? 'disabled' : ''} class="min-h-[40px] min-w-[40px] rounded-lg border border-zinc-200 hover:bg-zinc-50 disabled:opacity-35 flex items-center justify-center text-zinc-700">${iconSvg('chevronRight', 'w-4 h-4')}</button>
+                  </div>
+                </div>
+                ${state.editPlacingText || state.editPendingSigUrl ? `
+                  <div class="px-4 py-2.5 bg-blue-50 border-b border-blue-200 flex items-center justify-between gap-2 text-xs text-blue-800">
+                    <span>${state.editPlacingText ? 'Ketuk atau klik area pada halaman di bawah untuk meletakkan teks.' : 'Ketuk atau klik area pada halaman di bawah untuk meletakkan tanda tangan.'}</span>
+                    <button type="button" id="btn-edit-cancel-place" class="font-medium underline shrink-0">Batal</button>
+                  </div>
+                ` : ''}
+                <div class="p-4 sm:p-8 bg-paper-grid flex justify-center overflow-auto">
+                  ${!pv ? `
+                    <div class="w-full max-w-[520px] aspect-[3/4] bg-white rounded-lg border border-zinc-200 shadow-paper flex flex-col items-center justify-center">
+                      <div class="w-6 h-6 text-blue-600 animate-spin mb-2">${iconSvg('loader', 'w-6 h-6')}</div>
+                      <span class="text-xs text-zinc-500">Memuat halaman ${state.editCurrentPage + 1}...</span>
+                    </div>
+                  ` : `
+                    <div id="edit-page-stage" style="aspect-ratio:${pv.width} / ${pv.height}" class="relative w-full max-w-[560px] bg-white shadow-paper border border-zinc-300/80 select-none overflow-hidden ${state.editPlacingText || state.editPendingSigUrl ? 'cursor-crosshair ring-2 ring-blue-500/40' : ''}">
+                      <img src="${pv.dataUrl}" alt="Halaman ${state.editCurrentPage + 1}" draggable="false" class="w-full h-full object-contain pointer-events-none"/>
+                      ${state.editWatermark.enabled && state.editWatermark.text.trim() ? `
+                        <div class="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden" style="opacity:${state.editWatermark.opacity}">
+                          <span style="color:${state.editWatermark.color};font-size:${Math.max(16, state.editWatermark.fontSize * 0.72)}px;transform:rotate(${-state.editWatermark.angle}deg)" class="font-display font-bold tracking-wider whitespace-nowrap">${escHtml(state.editWatermark.text)}</span>
+                        </div>
+                      ` : ''}
+                      ${state.editNumbers.enabled ? `
+                        <div class="absolute pointer-events-none font-mono text-[11px] text-zinc-600 ${state.editNumbers.position === 'bottom-center' ? 'bottom-3 left-1/2 -translate-x-1/2' : state.editNumbers.position === 'bottom-right' ? 'bottom-3 right-5' : 'top-3 right-5'}">
+                          ${state.editCurrentPage + state.editNumbers.startFrom}
+                        </div>
+                      ` : ''}
+                      ${pageTexts.map((t) => `
+                        <div data-drag-type="text" data-drag-id="${t.id}" style="left:${t.xRatio * 100}%;top:${t.yRatio * 100}%;color:${t.color};font-size:${Math.max(10, t.fontSize * 0.85)}px;touch-action:none" class="absolute cursor-grab font-bold leading-tight px-1.5 py-0.5 rounded border border-dashed border-blue-500/60 bg-white/75 flex items-center gap-1.5">
+                          <span>${escHtml(t.text)}</span>
+                          <button type="button" data-action="edit-del-text" data-id="${t.id}" class="w-5 h-5 rounded bg-red-600 text-white flex items-center justify-center">${iconSvg('trash', 'w-3 h-3')}</button>
+                        </div>
+                      `).join('')}
+                      ${pageSigs.map((s) => `
+                        <div data-drag-type="sig" data-drag-id="${s.id}" style="left:${s.xRatio * 100}%;top:${s.yRatio * 100}%;width:${s.widthRatio * 100}%;touch-action:none" class="absolute cursor-grab border border-dashed border-blue-500/70 rounded bg-white/25">
+                          <img src="${s.dataUrl}" alt="Tanda tangan" draggable="false" class="w-full h-auto pointer-events-none"/>
+                          <button type="button" data-action="edit-del-sig" data-id="${s.id}" class="absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow-sm">${iconSvg('trash', 'w-3 h-3')}</button>
+                        </div>
+                      `).join('')}
+                    </div>
+                  `}
+                </div>
+              </div>
+
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-5">
+                <div class="grid grid-cols-4 gap-1 p-1 bg-zinc-100 rounded-xl">
+                  ${[
+                    { id: 'text', label: 'Teks' },
+                    { id: 'signature', label: 'TTD' },
+                    { id: 'watermark', label: 'Cap' },
+                    { id: 'numbers', label: 'Hal' },
+                  ].map((tab) => `
+                    <button type="button" data-action="edit-tab" data-tab="${tab.id}" class="min-h-[40px] rounded-lg flex items-center justify-center text-xs font-medium ${state.editTab === tab.id ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'}">${tab.label}</button>
+                  `).join('')}
+                </div>
+
+                ${state.editTab === 'text' ? `
+                  <div class="space-y-4">
+                    <div>
+                      <label for="edit-text-input" class="block text-xs font-medium text-zinc-700 mb-1.5">Isi Teks</label>
+                      <input id="edit-text-input" type="text" value="${escHtml(state.editDraftText)}" class="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-blue-600 focus:outline-none text-sm"/>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                      <div>
+                        <div class="text-xs font-medium text-zinc-700 mb-1.5">Ukuran (<span id="edit-ts-val">${state.editDraftSize}</span>pt)</div>
+                        <input id="edit-ts-range" type="range" min="10" max="28" value="${state.editDraftSize}" class="w-full accent-blue-600"/>
+                      </div>
+                      <div>
+                        <div class="text-xs font-medium text-zinc-700 mb-1.5">Warna</div>
+                        <div class="flex items-center gap-2">
+                          ${['#18181B', '#2563EB', '#DC2626'].map((col) => `
+                            <button type="button" data-action="edit-color" data-val="${col}" style="background:${col}" class="w-7 h-7 rounded-lg border-2 ${state.editDraftColor === col ? 'border-blue-600 scale-110' : 'border-white shadow-sm'}"></button>
+                          `).join('')}
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" id="btn-edit-place-text" class="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-blue-600 bg-blue-50/50 hover:bg-blue-50 text-blue-700 text-sm font-medium inline-flex items-center justify-center gap-2">
+                      ${iconSvg('plus', 'w-4 h-4')}<span>${state.editPlacingText ? 'Klik pada Halaman...' : 'Letakkan Teks di Halaman'}</span>
+                    </button>
+                  </div>
+                ` : ''}
+
+                ${state.editTab === 'signature' ? `
+                  <div class="space-y-4">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-medium text-zinc-700">Gambar Tanda Tangan</span>
+                      <div class="flex items-center gap-2">
+                        ${['#18181B', '#2563EB'].map((c) => `
+                          <button type="button" data-action="sig-ink" data-val="${c}" style="background:${c}" class="w-5 h-5 rounded-full border ${state.editSigInk === c ? 'ring-2 ring-blue-600 ring-offset-1' : 'border-zinc-200'}"></button>
+                        `).join('')}
+                        <button type="button" id="btn-sig-clear" class="text-xs text-zinc-500 hover:text-zinc-900 inline-flex items-center gap-1 ml-1">
+                          ${iconSvg('eraser', 'w-3.5 h-3.5')}<span>Hapus</span>
+                        </button>
+                      </div>
+                    </div>
+                    <canvas id="sig-pad-canvas" width="380" height="150" style="touch-action:none" class="w-full h-36 rounded-xl border border-zinc-200 bg-zinc-50 cursor-crosshair"></canvas>
+                    <button type="button" id="btn-sig-place" class="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-blue-600 bg-blue-50/50 hover:bg-blue-50 text-blue-700 text-sm font-medium inline-flex items-center justify-center gap-2">
+                      ${iconSvg('plus', 'w-4 h-4')}<span>${state.editPendingSigUrl ? 'Ketuk Halaman untuk Pasang' : 'Pasang Tanda Tangan ke Halaman'}</span>
+                    </button>
+                  </div>
+                ` : ''}
+
+                ${state.editTab === 'watermark' ? `
+                  <div class="space-y-4">
+                    <label class="flex items-center justify-between cursor-pointer min-h-[40px]">
+                      <span class="text-sm font-medium text-zinc-900">Aktifkan Watermark</span>
+                      <input id="chk-wm-enabled" type="checkbox" ${state.editWatermark.enabled ? 'checked' : ''} class="w-4 h-4 accent-blue-600"/>
+                    </label>
+                    <div>
+                      <label for="wm-text-input" class="block text-xs font-medium text-zinc-700 mb-1.5">Teks Watermark (semua halaman)</label>
+                      <input id="wm-text-input" type="text" value="${escHtml(state.editWatermark.text)}" class="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-blue-600 focus:outline-none text-sm"/>
+                    </div>
+                    <div>
+                      <div class="flex justify-between text-xs text-zinc-600 mb-1">
+                        <span>Transparansi</span>
+                        <span id="wm-op-val" class="font-mono tabular-nums">${Math.round(state.editWatermark.opacity * 100)}%</span>
+                      </div>
+                      <input id="wm-op-range" type="range" min="0.08" max="0.5" step="0.02" value="${state.editWatermark.opacity}" class="w-full accent-blue-600"/>
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${state.editTab === 'numbers' ? `
+                  <div class="space-y-4">
+                    <label class="flex items-center justify-between cursor-pointer min-h-[40px]">
+                      <span class="text-sm font-medium text-zinc-900">Tambahkan Nomor Halaman</span>
+                      <input id="chk-num-enabled" type="checkbox" ${state.editNumbers.enabled ? 'checked' : ''} class="w-4 h-4 accent-blue-600"/>
+                    </label>
+                    <div>
+                      <div class="text-xs font-medium text-zinc-700 mb-2">Posisi Nomor</div>
+                      <div class="grid grid-cols-1 gap-2">
+                        ${[
+                          { id: 'bottom-center', label: 'Bawah Tengah' },
+                          { id: 'bottom-right', label: 'Bawah Kanan' },
+                          { id: 'top-right', label: 'Atas Kanan' },
+                        ].map((pos) => `
+                          <button type="button" data-action="num-pos" data-val="${pos.id}" class="min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-medium text-left ${state.editNumbers.position === pos.id ? 'border-blue-600 bg-blue-50/40 text-blue-700' : 'border-zinc-200 text-zinc-700 hover:bg-zinc-50'}">${pos.label}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+                  </div>
+                ` : ''}
+
+                <div class="space-y-2.5 pt-3 border-t border-zinc-100">
+                  <button type="button" id="btn-run-edit-save" ${state.busyMsg ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2">
+                    ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span>Menyimpan...</span>` : `${iconSvg('download', 'w-4 h-4')}<span>Simpan &amp; Unduh PDF</span>`}
+                  </button>
+                  <button type="button" id="btn-reset-workspace" class="w-full min-h-[40px] px-4 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-600">Ganti File PDF</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- COMPRESS ----
+        function renderCompress() {
+          if (!state.compItems.length) {
+            return renderError() + renderDropzone({
+              title: 'Perkecil ukuran satu atau banyak file PDF sekaligus',
+              subtitle: 'Pilih preset Ringan, Seimbang, Maksimal, atau atur kualitas & resolusi sendiri untuk menghemat ruang penyimpanan dan kuota kirim.',
+              accept: '.pdf,application/pdf',
+              multiple: true,
+              hint: 'Mendukung 1 file (output PDF) atau banyak file sekaligus (output ZIP)',
+              sampleLabel: 'Coba Dokumen Contoh',
+            });
+          }
+          const totSize = state.compItems.reduce((a, b) => a + b.size, 0);
+          const totPages = state.compItems.reduce((a, b) => a + b.pageCount, 0);
+
+          return `
+            ${renderResultBanner()}
+            ${renderError()}
+            <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div class="xl:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
+                <div class="px-4 sm:px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between gap-3">
+                  <div class="text-xs text-zinc-500 font-mono tabular-nums">${state.compItems.length} file · ${totPages} halaman · ${formatBytes(totSize)}</div>
+                  <button type="button" id="btn-comp-add" class="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap">
+                    ${iconSvg('plus', 'w-3.5 h-3.5')}<span>Tambah PDF</span>
+                  </button>
+                </div>
+                <div class="divide-y divide-zinc-100">
+                  ${state.compItems.map((it) => `
+                    <div class="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(it.name)}</div>
+                        <div class="text-xs text-zinc-500 font-mono tabular-nums mt-0.5">${it.pageCount} halaman · ${formatBytes(it.size)}</div>
+                      </div>
+                      <button type="button" data-action="comp-del" data-id="${it.id}" class="min-h-[40px] min-w-[40px] rounded-lg hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-zinc-400">${iconSvg('trash', 'w-4 h-4')}</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="p-4 sm:p-5 border-t border-zinc-200 bg-zinc-50/50 space-y-4">
+                  <div class="text-xs font-medium text-zinc-700">Pilih Tingkat Kompresi</div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    ${[
+                      { id: 'light', title: 'Ringan', desc: 'Rapikan struktur & metadata. Teks vektor tetap 100% tajam.' },
+                      { id: 'balanced', title: 'Seimbang', desc: 'Kompresi jernih untuk email & arsip harian.' },
+                      { id: 'strong', title: 'Maksimal', desc: 'Ukuran terkecil untuk WhatsApp & unggah formulir.' },
+                      { id: 'custom', title: 'Kustom', desc: 'Atur kualitas dan skala resolusi secara manual.' },
+                    ].map((opt) => `
+                      <button type="button" data-action="comp-lvl" data-val="${opt.id}" class="p-3.5 rounded-xl border text-left transition-all ${state.compLevel === opt.id ? 'border-blue-600 bg-white ring-2 ring-blue-600/15' : 'border-zinc-200 bg-white hover:border-zinc-300'}">
+                        <div class="text-sm font-semibold text-zinc-900 mb-1">${opt.title}</div>
+                        <p class="text-xs text-zinc-500 leading-relaxed">${opt.desc}</p>
+                      </button>
+                    `).join('')}
+                  </div>
+                  ${state.compLevel === 'custom' ? `
+                    <div class="p-4 rounded-xl border border-zinc-200 bg-white grid grid-cols-1 sm:grid-cols-2 gap-5">
+                      <div>
+                        <div class="flex justify-between text-xs font-medium text-zinc-700 mb-1.5">
+                          <span>Kualitas Gambar</span>
+                          <span id="comp-q-val" class="font-mono tabular-nums text-blue-600">${state.compCustomQuality}%</span>
+                        </div>
+                        <input id="comp-q-range" type="range" min="25" max="95" step="5" value="${state.compCustomQuality}" class="w-full accent-blue-600"/>
+                      </div>
+                      <div>
+                        <div class="flex justify-between text-xs font-medium text-zinc-700 mb-1.5">
+                          <span>Skala Resolusi</span>
+                          <span id="comp-s-val" class="font-mono tabular-nums text-blue-600">${state.compCustomScale.toFixed(1)}x</span>
+                        </div>
+                        <input id="comp-s-range" type="range" min="0.6" max="2.0" step="0.1" value="${state.compCustomScale}" class="w-full accent-blue-600"/>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+              <div class="xl:col-span-4 bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+                <h3 class="font-display text-sm font-semibold text-zinc-900">Ringkasan Kompresi</h3>
+                <div class="space-y-2 text-xs text-zinc-600">
+                  <div class="flex justify-between py-1.5 border-b border-zinc-100"><span>Total file</span><span class="font-mono tabular-nums font-medium text-zinc-900">${state.compItems.length} file</span></div>
+                  <div class="flex justify-between py-1.5 border-b border-zinc-100"><span>Ukuran awal</span><span class="font-mono tabular-nums font-medium text-zinc-900">${formatBytes(totSize)}</span></div>
+                  <div class="flex justify-between py-1.5 border-b border-zinc-100"><span>Total halaman</span><span class="font-mono tabular-nums font-medium text-zinc-900">${totPages}</span></div>
+                  <div class="flex justify-between py-1.5"><span>Format hasil</span><span class="font-mono font-medium text-zinc-900">${state.compItems.length > 1 ? '.ZIP' : '.PDF'}</span></div>
+                </div>
+                <button type="button" id="btn-run-comp" ${state.busyMsg ? 'disabled' : ''} class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-zinc-200 text-white text-sm font-medium inline-flex items-center justify-center gap-2">
+                  ${state.busyMsg ? `${iconSvg('loader', 'w-4 h-4 animate-spin')}<span id="busy-text">${escHtml(state.busyMsg)}</span>` : `${iconSvg('minimize', 'w-4 h-4')}<span>${state.compItems.length > 1 ? `Kompres ${state.compItems.length} File (ZIP)` : 'Kompres PDF Sekarang'}</span>`}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        // ---- HISTORY ----
+        function renderHistory() {
+          if (!state.history.length) {
+            return `
+              <div class="bg-white border border-zinc-200 rounded-2xl p-10 sm:p-14 text-center shadow-paper">
+                <div class="w-12 h-12 rounded-xl bg-zinc-100 border border-zinc-200 flex items-center justify-center mx-auto mb-4 text-zinc-500">${iconSvg('clock', 'w-5 h-5')}</div>
+                <h3 class="font-display text-lg font-semibold text-zinc-900 mb-1.5">Belum ada riwayat di sesi ini</h3>
+                <p class="text-sm text-zinc-500 max-w-md mx-auto mb-6">Setiap dokumen yang Anda gabungkan, konversi, kompres, atau edit akan tersimpan sementara di sini agar mudah diunduh ulang atau dilanjutkan ke alat lain.</p>
+                <button type="button" data-action="tool" data-tool="merge" class="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium inline-flex items-center gap-2">
+                  <span>Mulai Gabung PDF</span>${iconSvg('arrowRight', 'w-4 h-4')}
+                </button>
+              </div>
+            `;
+          }
+          return `
+            <div class="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-paper">
+              <div class="px-4 sm:px-6 py-4 border-b border-zinc-200 flex items-center justify-between gap-4">
+                <div>
+                  <h3 class="font-display text-base font-semibold text-zinc-900">Riwayat Dokumen Sesi Ini</h3>
+                  <p class="text-xs text-zinc-500 mt-0.5">Tersimpan di memori peramban Anda selama tab ini terbuka.</p>
+                </div>
+                <button type="button" id="btn-clear-history" class="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-medium text-zinc-600 inline-flex items-center gap-1.5 whitespace-nowrap">
+                  ${iconSvg('trash', 'w-3.5 h-3.5')}<span>Bersihkan</span>
+                </button>
+              </div>
+              <div class="divide-y divide-zinc-100">
+                ${state.history.map((it) => `
+                  <div class="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/70">
+                    <div class="min-w-0">
+                      <div class="text-sm font-medium text-zinc-900 truncate">${escHtml(it.filename)}</div>
+                      <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 font-mono tabular-nums">
+                        <span class="font-sans text-zinc-700">${escHtml(it.toolName)}</span><span aria-hidden="true">·</span>
+                        <span>${formatBytes(it.size)}</span><span aria-hidden="true">·</span>
+                        <span>${formatTime(it.createdAt)}</span>
+                        ${it.extraNote ? `<span aria-hidden="true">·</span><span class="font-sans">${escHtml(it.extraNote)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      ${it.isPdf ? `<button type="button" data-action="hist-edit" data-id="${it.id}" class="min-h-[40px] px-3.5 py-2 rounded-lg border border-zinc-200 hover:bg-zinc-100 text-xs font-medium text-zinc-700 whitespace-nowrap">Edit Lagi</button>` : ''}
+                      <button type="button" data-action="hist-dl" data-id="${it.id}" class="min-h-[40px] px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap">
+                        ${iconSvg('download', 'w-3.5 h-3.5')}<span>Unduh</span>
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        // =========================================================================
+        // 8. MAIN RENDER & EVENT BINDING
+        // =========================================================================
+        function render() {
+          const isHome = state.activeToolId === 'home';
+          const activeCat = getActiveCategory();
+          const activeTool = !isHome && state.activeToolId !== 'history' ? getToolById(state.activeToolId) : null;
+          const catTools = activeCat === 'beranda' || activeCat === 'riwayat' ? [] : TOOLS.filter((t) => t.category === activeCat);
+
+          let workspaceHtml = '';
+          if (state.activeToolId === 'merge') workspaceHtml = renderMerge();
+          else if (state.activeToolId === 'organize') workspaceHtml = renderOrganize();
+          else if (state.activeToolId === 'images-to-pdf') workspaceHtml = renderImagesToPdf();
+          else if (state.activeToolId === 'doc-to-pdf') workspaceHtml = renderDocToPdf();
+          else if (state.activeToolId === 'pdf-to-images') workspaceHtml = renderPdfToImages();
+          else if (state.activeToolId === 'pdf-to-text') workspaceHtml = renderPdfToText();
+          else if (state.activeToolId === 'edit-pdf') workspaceHtml = renderEdit();
+          else if (state.activeToolId === 'compress') workspaceHtml = renderCompress();
+          else if (state.activeToolId === 'history') workspaceHtml = renderHistory();
+
+          document.getElementById('app').innerHTML = `
+            <div class="min-h-screen flex flex-col bg-[#F6F6F4] text-zinc-900">
+              <input id="input-global-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.txt,.md,application/pdf,image/*" multiple class="hidden"/>
+              <input id="input-tool-file" type="file" accept="${activeTool ? activeTool.accept : '*'}" ${activeTool && activeTool.multiple ? 'multiple' : ''} class="hidden"/>
+
+              ${renderActionPicker()}
+
+              ${state.isWindowDragging && isHome ? `
+                <div class="fixed inset-0 z-50 bg-zinc-950/30 backdrop-blur-sm flex items-center justify-center p-6 pointer-events-none">
+                  <div class="bg-white border-2 border-dashed border-blue-600 rounded-3xl px-10 py-12 text-center shadow-2xl max-w-sm">
+                    <div class="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto mb-4">${iconSvg('upload', 'w-5 h-5')}</div>
+                    <div class="font-display text-lg font-semibold text-zinc-900">Lepaskan file di sini</div>
+                    <p class="text-xs text-zinc-500 mt-1">Pilih tindakan yang Anda inginkan</p>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${renderTopBar()}
+
+              ${isHome ? `
+                <main class="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 lg:py-10">
+                  ${renderHome()}
+                </main>
+              ` : `
+                <div class="flex-1 max-w-[1440px] w-full mx-auto flex">
+                  ${renderSidebar()}
+                  <main class="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-8">
+                    <div class="lg:hidden mb-4 space-y-3">
+                      <button type="button" data-action="tool" data-tool="home" class="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 py-1">
+                        ${iconSvg('arrowLeft', 'w-3.5 h-3.5')}<span>Semua Alat</span>
+                      </button>
+                      ${catTools.length > 1 ? `
+                        <div class="-mx-4 px-4 overflow-x-auto">
+                          <div class="inline-flex items-center gap-1.5 p-1 bg-zinc-200/70 rounded-xl">
+                            ${catTools.map((t) => `
+                              <button type="button" data-action="tool" data-tool="${t.id}" class="min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${t.id === state.activeToolId ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-600'}">${t.shortName}</button>
+                            `).join('')}
+                          </div>
+                        </div>
+                      ` : ''}
+                    </div>
+                    <div class="space-y-6">
+                      <div>
+                        <h1 class="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-900 text-balance">${activeTool ? activeTool.name : 'Riwayat Sesi'}</h1>
+                        <p class="text-sm sm:text-base text-zinc-500 mt-1 max-w-2xl">${activeTool ? activeTool.description : 'Unduh kembali atau lanjutkan dokumen yang baru saja Anda proses.'}</p>
+                      </div>
+                      ${workspaceHtml}
+                    </div>
+                  </main>
+                </div>
+              `}
+
+              ${renderMobileNav()}
+            </div>
+          `;
+
+          attachEvents();
+        }
+
+        function attachEvents() {
+          const globalInput = document.getElementById('input-global-file');
+          const toolInput = document.getElementById('input-tool-file');
+
+          document.getElementById('btn-global-upload')?.addEventListener('click', () => globalInput.click());
+          globalInput?.addEventListener('change', (e) => {
+            const list = Array.from(e.target.files || []);
+            e.target.value = '';
+            if (list.length) {
+              state.actionPickerFiles = list;
+              render();
+            }
+          });
+
+          toolInput?.addEventListener('change', (e) => {
+            const list = Array.from(e.target.files || []);
+            e.target.value = '';
+            if (list.length) loadFilesIntoTool(state.activeToolId, list);
+          });
+
+          // Category & Tool navigation
+          document.querySelectorAll('[data-action="cat"]').forEach((el) =>
+            el.addEventListener('click', () => switchCategory(el.dataset.cat))
+          );
+          document.querySelectorAll('[data-action="tool"]').forEach((el) =>
+            el.addEventListener('click', () => switchTool(el.dataset.tool))
+          );
+
+          // Action Picker
+          document.getElementById('btn-close-picker')?.addEventListener('click', () => {
+            state.actionPickerFiles = null;
+            render();
+          });
+          document.getElementById('action-picker-backdrop')?.addEventListener('click', (e) => {
+            if (e.target.id === 'action-picker-backdrop') {
+              state.actionPickerFiles = null;
+              render();
+            }
+          });
+          document.querySelectorAll('[data-action="pick-tool"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const files = state.actionPickerFiles || [];
+              loadFilesIntoTool(el.dataset.tool, files);
+            })
+          );
+
+          // Home buttons & dropzone
+          document.getElementById('btn-home-pick')?.addEventListener('click', () => globalInput.click());
+          document.getElementById('btn-home-dropcard')?.addEventListener('click', () => globalInput.click());
+          document.getElementById('btn-home-sample')?.addEventListener('click', async () => {
+            state.actionPickerFiles = [await createSamplePdfFile()];
+            render();
+          });
+          document.querySelector('[data-action="use-latest-home"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const r = getLatestPdfResult();
+            if (r) loadFilesIntoTool('edit-pdf', [new File([r.blob], r.filename, { type: 'application/pdf' })]);
+          });
+
+          const homeDrop = document.getElementById('home-drop-zone');
+          if (homeDrop) {
+            homeDrop.addEventListener('dragover', (e) => { e.preventDefault(); homeDrop.classList.add('border-blue-600'); });
+            homeDrop.addEventListener('dragleave', () => homeDrop.classList.remove('border-blue-600'));
+            homeDrop.addEventListener('drop', (e) => {
+              e.preventDefault();
+              homeDrop.classList.remove('border-blue-600');
+              const files = Array.from(e.dataTransfer.files || []);
+              if (files.length) {
+                state.actionPickerFiles = files;
+                render();
+              }
+            });
+          }
+
+          // Generic tool dropzone
+          const toolDrop = document.getElementById('tool-dropzone');
+          if (toolDrop) {
+            toolDrop.addEventListener('dragover', (e) => { e.preventDefault(); toolDrop.classList.add('border-blue-600', 'bg-blue-50/30'); });
+            toolDrop.addEventListener('dragleave', () => toolDrop.classList.remove('border-blue-600', 'bg-blue-50/30'));
+            toolDrop.addEventListener('drop', (e) => {
+              e.preventDefault();
+              const files = Array.from(e.dataTransfer.files || []);
+              if (files.length) loadFilesIntoTool(state.activeToolId, files);
+            });
+          }
+          document.getElementById('btn-tool-pick')?.addEventListener('click', () => toolInput.click());
+          document.getElementById('btn-use-latest')?.addEventListener('click', () => {
+            const r = getLatestPdfResult();
+            if (r) loadFilesIntoTool(state.activeToolId, [new File([r.blob], r.filename, { type: 'application/pdf' })]);
+          });
+          document.getElementById('btn-tool-sample')?.addEventListener('click', async () => {
+            const tid = state.activeToolId;
+            if (tid === 'merge') {
+              const s1 = await createSamplePdfFile();
+              const s2 = new File([await s1.arrayBuffer()], 'Lampiran_Contoh.pdf', { type: 'application/pdf' });
+              loadFilesIntoTool('merge', [s1, s2]);
+            } else if (tid === 'images-to-pdf') {
+              const mkImg = (lbl, col, fn) =>
+                new Promise((res) => {
+                  const c = document.createElement('canvas');
+                  c.width = 900; c.height = 1200;
+                  const ctx = c.getContext('2d');
+                  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, 900, 1200);
+                  ctx.fillStyle = col; ctx.fillRect(64, 64, 772, 14);
+                  ctx.fillStyle = '#18181B'; ctx.font = 'bold 48px sans-serif'; ctx.fillText(lbl, 64, 180);
+                  c.toBlob((b) => res(new File([b], fn, { type: 'image/png' })), 'image/png');
+                });
+              loadFilesIntoTool('images-to-pdf', [
+                await mkImg('Halaman Gambar 01', '#2563EB', 'Halaman_01.png'),
+                await mkImg('Halaman Gambar 02', '#18181B', 'Halaman_02.png'),
+              ]);
+            } else if (tid === 'doc-to-pdf') {
+              state.docFilename = 'Catatan_Rapat_Proyek';
+              state.docTitle = 'Catatan Rapat Koordinasi Mingguan';
+              state.docContent = 'Tanggal: 13 Maret 2026\nPeserta: Tim Produk, Desain, dan Rekayasa\n\n1. Ringkasan Kemajuan\nSeluruh modul inti studio dokumen berjalan langsung di peramban untuk menjaga privasi file pengguna.\n\n2. Langkah Selanjutnya\nFinalisasi dokumentasi pengguna dan pengarsipan dokumen PDF.';
+              state.docLoaded = true;
+              render();
+            } else {
+              loadFilesIntoTool(tid, [await createSamplePdfFile()]);
+            }
+          });
+
+          // Result Banner buttons
+          document.getElementById('btn-download-result')?.addEventListener('click', () => {
+            if (state.result) triggerDownload(state.result.blob, state.result.filename);
+          });
+          document.querySelectorAll('[data-action="chain-result"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const r = state.result;
+              if (r) loadFilesIntoTool(el.dataset.tool, [new File([r.blob], r.filename, { type: 'application/pdf' })]);
+            })
+          );
+          document.getElementById('btn-reset-workspace')?.addEventListener('click', () => {
+            const t = state.activeToolId;
+            state.result = null;
+            state.errorMsg = null;
+            if (t === 'merge') state.mergeItems = [];
+            if (t === 'organize') { state.orgFile = null; state.orgPages = []; }
+            if (t === 'images-to-pdf') { state.imgItems.forEach((i) => URL.revokeObjectURL(i.previewUrl)); state.imgItems = []; }
+            if (t === 'doc-to-pdf') { state.docLoaded = false; state.docContent = ''; }
+            if (t === 'pdf-to-images') { state.p2iFile = null; state.p2iPages = []; }
+            if (t === 'pdf-to-text') { state.p2tFile = null; state.p2tText = ''; }
+            if (t === 'edit-pdf') { state.editFile = null; state.editPreview = null; }
+            if (t === 'compress') state.compItems = [];
+            render();
+          });
+
+          // ---- MERGE EVENTS ----
+          document.getElementById('btn-merge-add')?.addEventListener('click', () => toolInput.click());
+          document.getElementById('merge-filename')?.addEventListener('input', (e) => { state.mergeOutputName = e.target.value; });
+          document.querySelectorAll('[data-action="merge-up"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i > 0) { const [m] = state.mergeItems.splice(i, 1); state.mergeItems.splice(i - 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="merge-down"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i < state.mergeItems.length - 1) { const [m] = state.mergeItems.splice(i, 1); state.mergeItems.splice(i + 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="merge-del"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              state.mergeItems = state.mergeItems.filter((x) => x.id !== el.dataset.id);
+              state.result = null;
+              render();
+            })
+          );
+          document.getElementById('btn-run-merge')?.addEventListener('click', async () => {
+            if (state.mergeItems.length < 2) return;
+            state.busyMsg = 'Menggabungkan PDF...';
+            state.errorMsg = null;
+            render();
+            try {
+              const blob = await mergePdfs(state.mergeItems.map((i) => i.file));
+              const clean = (state.mergeOutputName.trim() || 'Dokumen_Gabungan').replace(/\.pdf$/i, '');
+              addResult({
+                id: createId(), toolId: 'merge', toolName: 'Gabung PDF', filename: `${clean}.pdf`,
+                blob, size: blob.size, originalSize: state.mergeItems.reduce((a, b) => a + b.size, 0),
+                createdAt: Date.now(), mimeType: 'application/pdf', isPdf: true,
+                extraNote: `${state.mergeItems.reduce((a, b) => a + b.pageCount, 0)} halaman · ${state.mergeItems.length} file`,
+              });
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal menggabungkan PDF.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- ORGANIZE EVENTS ----
+          document.getElementById('btn-org-select-all')?.addEventListener('click', () => {
+            const allSel = state.orgPages.every((p) => p.selected);
+            state.orgPages.forEach((p) => (p.selected = !allSel));
+            render();
+          });
+          document.getElementById('btn-org-rotate-all')?.addEventListener('click', () => {
+            state.orgPages.forEach((p) => (p.rotation = (p.rotation + 90) % 360));
+            render();
+          });
+          document.querySelectorAll('[data-action="org-toggle"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const p = state.orgPages.find((x) => x.id === el.dataset.id);
+              if (p) { p.selected = !p.selected; render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="org-rot"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const p = state.orgPages.find((x) => x.id === el.dataset.id);
+              if (p) { p.rotation = (p.rotation + 90) % 360; render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="org-left"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i > 0) { const [m] = state.orgPages.splice(i, 1); state.orgPages.splice(i - 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="org-right"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i < state.orgPages.length - 1) { const [m] = state.orgPages.splice(i, 1); state.orgPages.splice(i + 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="org-del"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              if (state.orgPages.length <= 1) { state.errorMsg = 'Minimal satu halaman harus tersisa.'; return render(); }
+              state.orgPages = state.orgPages.filter((p) => p.id !== el.dataset.id);
+              render();
+            })
+          );
+          document.querySelectorAll('[data-action="org-mode"]').forEach((el) =>
+            el.addEventListener('click', () => { state.orgMode = el.dataset.mode; render(); })
+          );
+          document.getElementById('btn-run-org')?.addEventListener('click', async () => {
+            if (!state.orgFile) return;
+            state.busyMsg = 'Mengekspor...';
+            state.errorMsg = null;
+            render();
+            const base = stripExtension(state.orgFile.name);
+            try {
+              if (state.orgMode === 'split-zip') {
+                const hasSel = state.orgPages.some((p) => p.selected);
+                const { blob, count } = await splitPdfToZip(state.orgFile, state.orgPages, hasSel ? 'selected' : 'all');
+                addResult({
+                  id: createId(), toolId: 'organize', toolName: 'Pisah Halaman (ZIP)', filename: `${base}_terpisah.zip`,
+                  blob, size: blob.size, originalSize: state.orgFile.size, createdAt: Date.now(), mimeType: 'application/zip',
+                  isPdf: false, extraNote: `${count} file PDF dalam ZIP`,
+                });
+              } else {
+                const onlySel = state.orgMode === 'selected-pdf';
+                const blob = await exportOrganizedPdf(state.orgFile, state.orgPages, onlySel);
+                const cnt = onlySel ? state.orgPages.filter((p) => p.selected).length : state.orgPages.length;
+                addResult({
+                  id: createId(), toolId: 'organize', toolName: 'Atur Halaman PDF',
+                  filename: `${base}${onlySel ? '_ekstrak' : '_diedit'}.pdf`, blob, size: blob.size,
+                  originalSize: state.orgFile.size, createdAt: Date.now(), mimeType: 'application/pdf',
+                  isPdf: true, extraNote: `${cnt} halaman`,
+                });
+              }
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal mengekspor PDF.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- IMAGES -> PDF EVENTS ----
+          document.getElementById('btn-img-add')?.addEventListener('click', () => toolInput.click());
+          document.querySelectorAll('[data-action="img-up"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i > 0) { const [m] = state.imgItems.splice(i, 1); state.imgItems.splice(i - 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="img-down"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const i = Number(el.dataset.idx);
+              if (i < state.imgItems.length - 1) { const [m] = state.imgItems.splice(i, 1); state.imgItems.splice(i + 1, 0, m); render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="img-del"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const f = state.imgItems.find((x) => x.id === el.dataset.id);
+              if (f) URL.revokeObjectURL(f.previewUrl);
+              state.imgItems = state.imgItems.filter((x) => x.id !== el.dataset.id);
+              render();
+            })
+          );
+          document.querySelectorAll('[data-action="img-sz"]').forEach((el) =>
+            el.addEventListener('click', () => { state.imgOptions.pageSize = el.dataset.val; render(); })
+          );
+          document.querySelectorAll('[data-action="img-mg"]').forEach((el) =>
+            el.addEventListener('click', () => { state.imgOptions.margin = el.dataset.val; render(); })
+          );
+          document.querySelectorAll('[data-action="img-or"]').forEach((el) =>
+            el.addEventListener('click', () => { state.imgOptions.orientation = el.dataset.val; render(); })
+          );
+          document.getElementById('btn-run-img2pdf')?.addEventListener('click', async () => {
+            if (!state.imgItems.length) return;
+            state.busyMsg = 'Mengonversi...';
+            state.errorMsg = null;
+            render();
+            try {
+              const blob = await imagesToPdf(state.imgItems.map((i) => i.file), state.imgOptions);
+              const base = stripExtension(state.imgItems[0].file.name);
+              addResult({
+                id: createId(), toolId: 'images-to-pdf', toolName: 'Gambar ke PDF', filename: `${base}_pdf.pdf`,
+                blob, size: blob.size, originalSize: state.imgItems.reduce((a, b) => a + b.file.size, 0),
+                createdAt: Date.now(), mimeType: 'application/pdf', isPdf: true, extraNote: `${state.imgItems.length} gambar`,
+              });
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal mengonversi gambar.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- DOC -> PDF EVENTS ----
+          document.getElementById('doc-title-input')?.addEventListener('input', (e) => { state.docTitle = e.target.value; });
+          document.getElementById('doc-body-input')?.addEventListener('input', (e) => { state.docContent = e.target.value; });
+          document.getElementById('doc-filename-input')?.addEventListener('input', (e) => { state.docFilename = e.target.value; });
+          document.getElementById('doc-fs-range')?.addEventListener('input', (e) => {
+            state.docFontSize = Number(e.target.value);
+            const lbl = document.getElementById('doc-fs-val');
+            if (lbl) lbl.textContent = `${state.docFontSize} pt`;
+          });
+          document.querySelectorAll('[data-action="doc-sz"]').forEach((el) =>
+            el.addEventListener('click', () => { state.docPageSize = el.dataset.val; render(); })
+          );
+          document.getElementById('btn-run-doc2pdf')?.addEventListener('click', async () => {
+            if (!state.docContent.trim()) { state.errorMsg = 'Isi teks dokumen tidak boleh kosong.'; return render(); }
+            state.busyMsg = 'Membuat PDF...';
+            state.errorMsg = null;
+            render();
+            try {
+              const blob = await textToPdf(state.docContent, { title: state.docTitle, fontSize: state.docFontSize, pageSize: state.docPageSize });
+              const clean = (state.docFilename.trim() || 'Dokumen_Teks').replace(/\.pdf$/i, '');
+              addResult({
+                id: createId(), toolId: 'doc-to-pdf', toolName: 'Word & Teks ke PDF', filename: `${clean}.pdf`,
+                blob, size: blob.size, createdAt: Date.now(), mimeType: 'application/pdf', isPdf: true,
+                extraNote: `Format ${state.docPageSize.toUpperCase()}`,
+              });
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal membuat PDF.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- PDF -> IMAGES EVENTS ----
+          document.getElementById('btn-p2i-all')?.addEventListener('click', () => {
+            const allSel = state.p2iPages.every((p) => p.selected);
+            state.p2iPages.forEach((p) => (p.selected = !allSel));
+            render();
+          });
+          document.querySelectorAll('[data-action="p2i-toggle"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const p = state.p2iPages.find((x) => x.id === el.dataset.id);
+              if (p) { p.selected = !p.selected; render(); }
+            })
+          );
+          document.querySelectorAll('[data-action="p2i-fmt"]').forEach((el) =>
+            el.addEventListener('click', () => { state.p2iFormat = el.dataset.val; render(); })
+          );
+          document.querySelectorAll('[data-action="p2i-scale"]').forEach((el) =>
+            el.addEventListener('click', () => { state.p2iScale = Number(el.dataset.val); render(); })
+          );
+          document.getElementById('btn-run-p2i')?.addEventListener('click', async () => {
+            const idxs = state.p2iPages.filter((p) => p.selected).map((p) => p.originalIndex);
+            if (!state.p2iFile || !idxs.length) return;
+            state.busyMsg = 'Merender gambar...';
+            state.errorMsg = null;
+            render();
+            try {
+              const { blob, isZip, count } = await pdfToImages(state.p2iFile, { format: state.p2iFormat, scale: state.p2iScale, pageIndices: idxs });
+              const base = stripExtension(state.p2iFile.name);
+              const ext = isZip ? 'zip' : state.p2iFormat === 'png' ? 'png' : 'jpg';
+              const mime = isZip ? 'application/zip' : state.p2iFormat === 'png' ? 'image/png' : 'image/jpeg';
+              addResult({
+                id: createId(), toolId: 'pdf-to-images', toolName: 'PDF ke Gambar', filename: `${base}_${count}hal.${ext}`,
+                blob, size: blob.size, createdAt: Date.now(), mimeType: mime, isPdf: false,
+                extraNote: isZip ? `${count} gambar dalam ZIP` : `${state.p2iFormat.toUpperCase()} ${state.p2iScale}x`,
+              });
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal merender gambar.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- PDF -> TEXT EVENTS ----
+          document.getElementById('p2t-textarea')?.addEventListener('input', (e) => { state.p2tText = e.target.value; });
+          document.getElementById('btn-p2t-copy')?.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(state.p2tText);
+            state.p2tCopied = true;
+            render();
+            setTimeout(() => { state.p2tCopied = false; render(); }, 1800);
+          });
+          document.querySelectorAll('[data-action="p2t-fmt"]').forEach((el) =>
+            el.addEventListener('click', () => { state.p2tFormat = el.dataset.val; render(); })
+          );
+          document.getElementById('btn-run-p2t')?.addEventListener('click', () => {
+            if (!state.p2tFile) return;
+            const base = stripExtension(state.p2tFile.name);
+            const fmt = state.p2tFormat;
+            let blob;
+            if (fmt === 'doc') {
+              const esc = escHtml(state.p2tText).replace(/\n/g, '<br/>');
+              blob = new Blob([`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(base)}</title></head><body style="font-family:Arial,sans-serif;line-height:1.6;">${esc}</body></html>`], { type: 'application/msword' });
+            } else {
+              blob = new Blob([state.p2tText], { type: fmt === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8' });
+            }
+            const filename = `${base}.${fmt}`;
+            addResult({
+              id: createId(), toolId: 'pdf-to-text', toolName: 'PDF ke Teks & Word', filename,
+              blob, size: blob.size, createdAt: Date.now(), mimeType: blob.type, isPdf: false,
+              extraNote: `Format ${fmt.toUpperCase()}`,
+            });
+            triggerDownload(blob, filename);
+            render();
+          });
+
+          // ---- EDIT PDF EVENTS ----
+          document.getElementById('btn-edit-prev')?.addEventListener('click', () => {
+            if (state.editCurrentPage > 0) { state.editCurrentPage--; refreshEditPagePreview(); }
+          });
+          document.getElementById('btn-edit-next')?.addEventListener('click', () => {
+            if (state.editCurrentPage < state.editPageCount - 1) { state.editCurrentPage++; refreshEditPagePreview(); }
+          });
+          document.getElementById('btn-edit-cancel-place')?.addEventListener('click', () => {
+            state.editPlacingText = false;
+            state.editPendingSigUrl = null;
+            render();
+          });
+          document.querySelectorAll('[data-action="edit-tab"]').forEach((el) =>
+            el.addEventListener('click', () => { state.editTab = el.dataset.tab; render(); })
+          );
+          document.getElementById('edit-text-input')?.addEventListener('input', (e) => { state.editDraftText = e.target.value; });
+          document.getElementById('edit-ts-range')?.addEventListener('input', (e) => {
+            state.editDraftSize = Number(e.target.value);
+            const lbl = document.getElementById('edit-ts-val');
+            if (lbl) lbl.textContent = String(state.editDraftSize);
+          });
+          document.querySelectorAll('[data-action="edit-color"]').forEach((el) =>
+            el.addEventListener('click', () => { state.editDraftColor = el.dataset.val; render(); })
+          );
+          document.getElementById('btn-edit-place-text')?.addEventListener('click', () => {
+            if (!state.editDraftText.trim()) return;
+            state.editPlacingText = true;
+            state.editPendingSigUrl = null;
+            render();
+          });
+          document.querySelectorAll('[data-action="edit-del-text"]').forEach((el) =>
+            el.addEventListener('click', (e) => {
+              e.stopPropagation();
+              state.editTexts = state.editTexts.filter((t) => t.id !== el.dataset.id);
+              render();
+            })
+          );
+          document.querySelectorAll('[data-action="edit-del-sig"]').forEach((el) =>
+            el.addEventListener('click', (e) => {
+              e.stopPropagation();
+              state.editSigs = state.editSigs.filter((s) => s.id !== el.dataset.id);
+              render();
+            })
+          );
+
+          // Signature pad canvas
+          const sigCanvas = document.getElementById('sig-pad-canvas');
+          if (sigCanvas) {
+            let drawing = false;
+            let hasStroke = false;
+            const coords = (e) => {
+              const r = sigCanvas.getBoundingClientRect();
+              return { x: ((e.clientX - r.left) / r.width) * sigCanvas.width, y: ((e.clientY - r.top) / r.height) * sigCanvas.height };
+            };
+            sigCanvas.addEventListener('pointerdown', (e) => {
+              sigCanvas.setPointerCapture(e.pointerId);
+              const ctx = sigCanvas.getContext('2d');
+              const p = coords(e);
+              drawing = true;
+              hasStroke = true;
+              ctx.strokeStyle = state.editSigInk;
+              ctx.lineWidth = 3.2;
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.beginPath();
+              ctx.moveTo(p.x, p.y);
+            });
+            sigCanvas.addEventListener('pointermove', (e) => {
+              if (!drawing) return;
+              const ctx = sigCanvas.getContext('2d');
+              const p = coords(e);
+              ctx.lineTo(p.x, p.y);
+              ctx.stroke();
+            });
+            sigCanvas.addEventListener('pointerup', () => { drawing = false; });
+            sigCanvas.addEventListener('pointercancel', () => { drawing = false; });
+
+            document.getElementById('btn-sig-clear')?.addEventListener('click', () => {
+              sigCanvas.getContext('2d').clearRect(0, 0, sigCanvas.width, sigCanvas.height);
+              hasStroke = false;
+              state.editPendingSigUrl = null;
+            });
+            document.getElementById('btn-sig-place')?.addEventListener('click', () => {
+              if (!hasStroke) return;
+              state.editPendingSigUrl = sigCanvas.toDataURL('image/png');
+              state.editPlacingText = false;
+              render();
+            });
+          }
+          document.querySelectorAll('[data-action="sig-ink"]').forEach((el) =>
+            el.addEventListener('click', () => { state.editSigInk = el.dataset.val; render(); })
+          );
+
+          // Watermark & Page Numbers
+          document.getElementById('chk-wm-enabled')?.addEventListener('change', (e) => {
+            state.editWatermark.enabled = e.target.checked;
+            render();
+          });
+          document.getElementById('wm-text-input')?.addEventListener('input', (e) => {
+            state.editWatermark.text = e.target.value;
+            state.editWatermark.enabled = true;
+          });
+          document.getElementById('wm-op-range')?.addEventListener('input', (e) => {
+            state.editWatermark.opacity = Number(e.target.value);
+            const lbl = document.getElementById('wm-op-val');
+            if (lbl) lbl.textContent = `${Math.round(state.editWatermark.opacity * 100)}%`;
+          });
+          document.getElementById('chk-num-enabled')?.addEventListener('change', (e) => {
+            state.editNumbers.enabled = e.target.checked;
+            render();
+          });
+          document.querySelectorAll('[data-action="num-pos"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              state.editNumbers.position = el.dataset.val;
+              state.editNumbers.enabled = true;
+              render();
+            })
+          );
+
+          // Interactive Page Stage click & drag
+          const stage = document.getElementById('edit-page-stage');
+          if (stage) {
+            let dragTarget = null;
+            stage.addEventListener('click', (e) => {
+              if (e.target.closest('[data-drag-id]')) return;
+              const r = stage.getBoundingClientRect();
+              const xRatio = Math.max(0.02, Math.min(0.85, (e.clientX - r.left) / r.width));
+              const yRatio = Math.max(0.02, Math.min(0.92, (e.clientY - r.top) / r.height));
+              if (state.editPlacingText && state.editDraftText.trim()) {
+                state.editTexts.push({
+                  id: createId(), pageIndex: state.editCurrentPage, text: state.editDraftText.trim(),
+                  xRatio, yRatio, fontSize: state.editDraftSize, color: state.editDraftColor,
+                });
+                state.editPlacingText = false;
+                render();
+              } else if (state.editPendingSigUrl) {
+                state.editSigs.push({
+                  id: createId(), pageIndex: state.editCurrentPage, dataUrl: state.editPendingSigUrl,
+                  xRatio: Math.max(0.02, Math.min(0.72, xRatio - 0.12)),
+                  yRatio: Math.max(0.02, Math.min(0.85, yRatio - 0.05)),
+                  widthRatio: 0.26, aspectRatio: 0.42,
+                });
+                state.editPendingSigUrl = null;
+                render();
+              }
+            });
+
+            stage.querySelectorAll('[data-drag-id]').forEach((el) => {
+              el.addEventListener('pointerdown', (e) => {
+                if (e.target.closest('button')) return;
+                e.stopPropagation();
+                dragTarget = { type: el.dataset.dragType, id: el.dataset.dragId, el };
+              });
+            });
+            stage.addEventListener('pointermove', (e) => {
+              if (!dragTarget) return;
+              const r = stage.getBoundingClientRect();
+              const xRatio = Math.max(0.01, Math.min(0.88, (e.clientX - r.left) / r.width));
+              const yRatio = Math.max(0.01, Math.min(0.93, (e.clientY - r.top) / r.height));
+              dragTarget.el.style.left = `${xRatio * 100}%`;
+              dragTarget.el.style.top = `${yRatio * 100}%`;
+              const list = dragTarget.type === 'text' ? state.editTexts : state.editSigs;
+              const found = list.find((x) => x.id === dragTarget.id);
+              if (found) { found.xRatio = xRatio; found.yRatio = yRatio; }
+            });
+            stage.addEventListener('pointerup', () => { dragTarget = null; });
+            stage.addEventListener('pointerleave', () => { dragTarget = null; });
+          }
+
+          document.getElementById('btn-run-edit-save')?.addEventListener('click', async () => {
+            if (!state.editFile) return;
+            state.busyMsg = 'Menyimpan...';
+            state.errorMsg = null;
+            render();
+            try {
+              const blob = await saveEditedPdf(state.editFile, state.editTexts, state.editSigs, state.editWatermark, state.editNumbers);
+              addResult({
+                id: createId(), toolId: 'edit-pdf', toolName: 'Edit & Tanda Tangan',
+                filename: `${stripExtension(state.editFile.name)}_diedit.pdf`, blob, size: blob.size,
+                originalSize: state.editFile.size, createdAt: Date.now(), mimeType: 'application/pdf', isPdf: true,
+                extraNote: `${state.editTexts.length} teks · ${state.editSigs.length} tanda tangan`,
+              });
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal menyimpan PDF.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- COMPRESS EVENTS ----
+          document.getElementById('btn-comp-add')?.addEventListener('click', () => toolInput.click());
+          document.querySelectorAll('[data-action="comp-del"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              state.compItems = state.compItems.filter((x) => x.id !== el.dataset.id);
+              state.result = null;
+              render();
+            })
+          );
+          document.querySelectorAll('[data-action="comp-lvl"]').forEach((el) =>
+            el.addEventListener('click', () => { state.compLevel = el.dataset.val; render(); })
+          );
+          document.getElementById('comp-q-range')?.addEventListener('input', (e) => {
+            state.compCustomQuality = Number(e.target.value);
+            const lbl = document.getElementById('comp-q-val');
+            if (lbl) lbl.textContent = `${state.compCustomQuality}%`;
+          });
+          document.getElementById('comp-s-range')?.addEventListener('input', (e) => {
+            state.compCustomScale = Number(e.target.value);
+            const lbl = document.getElementById('comp-s-val');
+            if (lbl) lbl.textContent = `${state.compCustomScale.toFixed(1)}x`;
+          });
+          document.getElementById('btn-run-comp')?.addEventListener('click', async () => {
+            if (!state.compItems.length) return;
+            state.busyMsg = 'Mengompres...';
+            state.errorMsg = null;
+            render();
+            const customOpts = { scale: state.compCustomScale, quality: state.compCustomQuality / 100 };
+            try {
+              if (state.compItems.length === 1) {
+                const it = state.compItems[0];
+                const blob = await compressPdf(it.file, state.compLevel, (c, t) => {
+                  const lbl = document.getElementById('busy-text');
+                  if (lbl) lbl.textContent = `Halaman ${c} dari ${t}...`;
+                }, customOpts);
+                addResult({
+                  id: createId(), toolId: 'compress', toolName: 'Kompres PDF',
+                  filename: `${stripExtension(it.name)}_kompres.pdf`, blob, size: blob.size,
+                  originalSize: it.size, createdAt: Date.now(), mimeType: 'application/pdf', isPdf: true,
+                  extraNote: state.compLevel === 'custom' ? `Kustom (${state.compCustomQuality}%)` : `Mode ${state.compLevel}`,
+                });
+              } else {
+                const zip = new window.JSZip();
+                let totComp = 0;
+                const totOrig = state.compItems.reduce((a, b) => a + b.size, 0);
+                for (let idx = 0; idx < state.compItems.length; idx++) {
+                  const it = state.compItems[idx];
+                  const blob = await compressPdf(it.file, state.compLevel, (c, t) => {
+                    const lbl = document.getElementById('busy-text');
+                    if (lbl) lbl.textContent = `File ${idx + 1}/${state.compItems.length} · Hal ${c}/${t}...`;
+                  }, customOpts);
+                  totComp += blob.size;
+                  zip.file(`${stripExtension(it.name)}_kompres.pdf`, blob);
+                }
+                const zipBlob = await zip.generateAsync({ type: 'blob' });
+                addResult({
+                  id: createId(), toolId: 'compress', toolName: 'Kompres PDF (Batch)',
+                  filename: `Dokumen_Terkompres_${state.compItems.length}file.zip`, blob: zipBlob,
+                  size: zipBlob.size, originalSize: totOrig, createdAt: Date.now(), mimeType: 'application/zip',
+                  isPdf: false, extraNote: `${state.compItems.length} PDF terkompresi (${formatBytes(totComp)})`,
+                });
+              }
+            } catch (err) {
+              state.errorMsg = err.message || 'Gagal mengompres PDF.';
+            }
+            state.busyMsg = null;
+            render();
+          });
+
+          // ---- HISTORY EVENTS ----
+          document.getElementById('btn-clear-history')?.addEventListener('click', () => {
+            state.history = [];
+            render();
+          });
+          document.querySelectorAll('[data-action="hist-dl"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const found = state.history.find((h) => h.id === el.dataset.id);
+              if (found) triggerDownload(found.blob, found.filename);
+            })
+          );
+          document.querySelectorAll('[data-action="hist-edit"]').forEach((el) =>
+            el.addEventListener('click', () => {
+              const found = state.history.find((h) => h.id === el.dataset.id);
+              if (found) loadFilesIntoTool('edit-pdf', [new File([found.blob], found.filename, { type: 'application/pdf' })]);
+            })
+          );
+        }
+
+        // Global window drag & Escape key
+        let dragCounter = 0;
+        window.addEventListener('dragenter', (e) => {
+          if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+            dragCounter++;
+            if (!state.isWindowDragging && state.activeToolId === 'home') {
+              state.isWindowDragging = true;
+              render();
+            }
+          }
+        });
+        window.addEventListener('dragover', (e) => {
+          if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) e.preventDefault();
+        });
+        window.addEventListener('dragleave', () => {
+          dragCounter = Math.max(0, dragCounter - 1);
+          if (dragCounter === 0 && state.isWindowDragging) {
+            state.isWindowDragging = false;
+            render();
+          }
+        });
+        window.addEventListener('drop', (e) => {
+          dragCounter = 0;
+          if (state.isWindowDragging) state.isWindowDragging = false;
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length && state.activeToolId === 'home') {
+            e.preventDefault();
+            state.actionPickerFiles = Array.from(e.dataTransfer.files);
+            render();
+          }
+        });
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && state.actionPickerFiles) {
+            state.actionPickerFiles = null;
+            render();
+          }
+        });
+
+        // Initial Boot
+        render();
+      })();
+    </script>
+  </body>
+</html>

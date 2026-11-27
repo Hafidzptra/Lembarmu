@@ -1,0 +1,6 @@
+{
+  "name": "Lembar",
+  "description": "Studio dokumen minimalis untuk menggabungkan, memisah, mengonversi, mengompres, dan mengedit file PDF dengan mudah di HP maupun PC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
